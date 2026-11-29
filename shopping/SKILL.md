@@ -11,6 +11,7 @@ description: >-
 user-invocable: true
 allowed-tools:
   - "Bash(kpass shop:*)"
+  - "Bash(kpass session updates *)"
 ---
 
 # Shopping
@@ -19,7 +20,9 @@ allowed-tools:
 
 Search for products, manage a shopping cart, collect shipping information, and place orders paid with cryptocurrency via headless checkout.
 
-**How checkout is priced (read before quoting a total):** the order is fulfilled by a provider that buys on its own retailer account, so it needs a hard **price cap** before tax and shipping are known. The backend sets `cap = cart subtotal + max(20%, $5)` (or `--max-total` if you pass one), charges the wallet **cap + $1.00 provider fee** up front, and the provider refunds `cap − actual total` (or everything, if the order fails) to the user's wallet on-chain. Tell the user both numbers: the estimated subtotal and the up-front charge.
+**How checkout is priced (read before quoting a number):** the order is fulfilled by a provider that buys on its own retailer account, so the real tax and shipping are the retailer's to set. The backend prices the order and returns the whole breakdown as `estimate` on `shop:cart view` and `shop:checkout`: items, estimated tax, estimated shipping, provider fee, `estimated_total` and `charged_up_front`. **Copy those numbers into the Order Summary card and never compute one.** There is no formula for you to apply — the backend owns the arithmetic, and any cap you work out yourself will disagree with it.
+
+`estimated_total` is an **estimate**, not a quote: the retailer may land above or below it, and the difference between `charged_up_front` and the real total comes back to the user's wallet on-chain. When the user names a limit ("don't spend more than $20"), pass `--max-total 20.00`: that is their ceiling on the **whole charge**, the $1 provider fee included, and checkout's reply carries the re-priced `estimate` to show them.
 
 **Currently supported providers:** `amazon`. More providers will be added — the system is provider-agnostic.
 
@@ -42,7 +45,7 @@ Search for products, manage a shopping cart, collect shipping information, and p
 
 1. **User authenticated** — The user MUST be logged in. If not (exit code 3), use the **`authenticate-user`** skill first.
 2. **Agent registered** — The agent MUST be registered. If not (exit code 3 with "Agent not registered"), run `kpass agent:register --type <agent-type> --output json` (substitute your agent's identity: `claude`, `cursor`, `codex`, `cline`, etc.).
-3. **Active spending session** — Required ONLY for `shop:checkout`. All other commands (search, cart, shipping) do NOT require a session. Before checkout, create one with the **`request-session`** skill (budget derived from the **checkout charge** — subtotal + price-cap headroom + $1 fee, see Path B in **`form-session-delegation`**; a session sized to the bare subtotal fails with `session_rule_exceeded`; always `kpass session create --delegation ... --separate`, because the account allowance never pays shopping checkouts), or bind an existing one with the **`attach-session`** skill. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`shop:cart view` → `payment.currency`), with sufficient remaining budget can be reused; a session locked to a different asset fails checkout with `session_asset_forbidden` and needs a fresh session instead. You do not need to mark the session as shopping-specific. See the `shop:checkout` entry in `@references/commands.md` for the Pre-Checkout Checklist.
+3. **Active spending session** — Required ONLY for `shop:checkout`. All other commands (search, cart, shipping) do NOT require a session. Before checkout, create one with the **`request-session`** skill (budget sized from `estimate.charged_up_front` on `shop:cart view`, see Path B in **`form-session-delegation`**; a session sized to the bare subtotal fails with `session_rule_exceeded`; always `kpass session create --delegation ... --separate`, because the account allowance never pays shopping checkouts), or bind an existing one with the **`attach-session`** skill. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`shop:cart view` → `payment.currency`), with sufficient remaining budget can be reused; a session locked to a different asset fails checkout with `session_asset_forbidden` and needs a fresh session instead. You do not need to mark the session as shopping-specific. See the `shop:checkout` entry in `@references/commands.md` for the Pre-Checkout Checklist.
 
 ## Defaults (Do Not Ask the User Unless They Specify Otherwise)
 
@@ -74,9 +77,10 @@ Follow this flow for a full shopping transaction. You may skip steps if the user
 5. **View cart** — Show the cart with totals. Offer to continue shopping or checkout.
 6. **Check shipping** — View the shipping profile. If incomplete, ask for missing fields. The retailer needs a **first and last name** and a **phone number**; `missing` lists `phone` and `name (first and last name)` when they are absent.
 7. **Update shipping** — Fill in any missing fields the user provides (`--phone` included).
-8. **Cost summary** — Show the cart subtotal, the up-front charge (cap + $1 fee, refunded down to the actual total) and the shipping info. Ask for **explicit confirmation**.
+8. **Cost summary** — Show the Order Summary card: the cart, the shipping info and every money line copied from `estimate`. Ask for **explicit confirmation**.
 9. **Checkout** — ONLY after the user explicitly says "confirm", "buy now", "place order", or equivalent. Requires a spending session.
-10. **Order tracking** — Report the order ID and allow status checks.
+10. **Wait for the retailer's answer** — Checkout returns before the retailer has decided. Say what was charged, then run the reply's `next_command` until the outcome is decided, relaying each update. See "After Checkout" below.
+11. **Order tracking** — Report the order ID and allow status checks on demand.
 
 Do not run `shop:checkout` without an explicit user confirmation — once the command runs, the on-chain payment is signed and broadcast, and there's no recall after the transaction is mined. Phrases like "looks good", "sure", or "yes" in response to the Order Summary card count as confirmation; phrases like "buy this" or "order it" count. Anything ambiguous does not — show the Order Summary card and wait.
 
@@ -94,7 +98,7 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 
 ### Always Confirm at Key Moments
 
-- **Before checkout:** Always show the mandatory Order Summary confirmation card (defined in the `shop:checkout` Pre-Checkout Checklist section in `@references/commands.md`) with cart items, shipping address, estimated total, and payment method. Wait for explicit "yes" before proceeding.
+- **Before checkout:** Always show the mandatory Order Summary confirmation card (defined in the `shop:checkout` Pre-Checkout Checklist section in `@references/commands.md`) with cart items, shipping address, the `estimate` breakdown (items, estimated tax, estimated shipping, provider fee, estimated total) and the amount charged up front. Wait for explicit "yes" before proceeding.
 - **Before clearing cart:** "This will remove all items from your cart. Are you sure?"
 - **Before updating shipping:** If the user provides partial info, fill what they gave and ask for the rest. Don't leave fields blank.
 
@@ -132,8 +136,25 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 - Never add items without the user knowing which product.
 - Never checkout without explicit confirmation.
 - Never guess an external ID — always use IDs from search results.
+- Never compute a cap, a charge, a tax or a total. Every money number comes from `estimate` or from a kpass update, copied as it stands.
+- Never call a refund confirmed, done or back in the wallet before kpass shows it confirmed.
+- Never retry a checkout while waiting on its updates — the payment is already sent.
 - Never silently fail — if a command errors, explain what went wrong and how to fix it.
 - Never show raw JSON to the user — always use the display cards.
+
+## After Checkout — Tell the User How It Ended
+
+`shop:checkout` returns when the payment is sent, not when the retailer has accepted the order. The outcome, the failure reason and every refund arrive later, as updates on the session. Stop at the receipt and the user learns none of it.
+
+1. Say it plainly, with `estimate.charged_up_front` as the amount: "Order sent to the retailer; $X was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
+2. Run the checkout reply's `next_command` — `kpass session updates --wait --payment-id <order_id> --output json`, with the order id as the payment id.
+3. Relay every update's `user_message` **verbatim**: placed, or failed with the plain reason; the price warning with both amounts when the real total came out above the estimate; the refund due; and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them.
+4. Keep running the `next_command` the reply carries until `status` is `decided`. `still_held` means the retailer has not decided yet. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds.
+5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up. (A checkout that *errored* with `shop_checkout_in_flight` is a different case, recovered through the error matrix in `@references/commands.md`.)
+
+**A refund is only as done as kpass says.** Relay `Refund due … (not yet confirmed)` as not yet confirmed. Call a refund confirmed when kpass shows it confirmed, with its hash — never earlier, and never because the amount is obvious.
+
+`shop:order status` stays the on-demand view of the same facts: `failure_message` for why an order failed, `price_warning` for a real total above the estimate the user approved (tell them both amounts as written), and `refund_due` / `refunded_confirmed` for the refund. Full field detail is in `@references/commands.md`.
 
 ## Display Cards — MANDATORY
 
@@ -155,7 +176,7 @@ Read that file when constructing any `shop:*` command or interpreting an error. 
 
 ## Worked Examples
 
-End-to-end conversation walkthroughs — USB-C cable purchase, multi-item orders, "buy this" without searching, insufficient-balance recovery:
+End-to-end conversation walkthroughs — USB-C cable purchase, multi-item orders, "buy this" without searching, insufficient-balance recovery, a failed-and-refunded order, and one placed above its estimate and partly refunded:
 
 → **`@references/examples.md`**
 
@@ -191,7 +212,7 @@ Read this when you need to model what a full shopping conversation looks like.
 - One order holds at most 10 distinct items from one store. Remove items or split into two orders.
 
 **`error_code: "shop_max_total_invalid"` (exit code 2):**
-- `--max-total` is not a USD amount or is below the cart subtotal. Pass a cap at or above the subtotal, or omit it.
+- `--max-total` is not a USD amount or is below the cart subtotal. Pass a ceiling at or above the subtotal, or omit it.
 
 **`error_code: "checkout_rejected_by_merchant"` (exit code 2, HTTP 422):**
 - The provider refused the order before charging (invalid address, item not orderable, unsupported product). Read `error` for the reason, fix the cart or shipping profile, and retry. No money moved.
@@ -256,6 +277,6 @@ Before running any command, verify:
 
 ### After Completion (what to do next)
 
-- **After successful checkout:** Suggest the user can track their order with `kpass shop:order status` or check delivery with `kpass shop:order delivery`. Mention that `activity` shows this purchase in their transaction history.
+- **After successful checkout:** First wait out the order with the reply's `next_command` and relay each update, as "After Checkout" above requires. Once the outcome is decided, suggest the user can re-check their order with `kpass shop:order status` or check delivery with `kpass shop:order delivery`. Mention that `activity` shows this purchase in their transaction history.
 - **After adding items to cart:** If the user's task is complete (e.g., "add to cart only"), stop. Otherwise, guide toward shipping and checkout.
 - **After order status check:** If the user seems done, mention that `activity` provides a full spending overview.

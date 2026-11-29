@@ -195,12 +195,39 @@ kpass shop:cart view --output json
     "chain": "ethereum-sepolia",
     "currency": "USDC"
   },
+  "estimate": {
+    "items_subtotal": "12.49",
+    "estimated_tax": "1.03",
+    "estimated_shipping": "0.00",
+    "provider_fee": "1.00",
+    "estimated_total": "14.52",
+    "charged_up_front": "18.49",
+    "tax_rate_bps": 825,
+    "max_total": "17.49",
+    "ceiling_applied": false,
+    "below_estimate": false,
+    "note": ""
+  },
   "_version": "1",
   "status": "success",
   "hint": "Cart has 1 item(s).",
   "next_command": ""
 }
 ```
+
+**`estimate` — every money number the user sees.** The backend prices the order. You copy these values and never compute, round or re-derive one. Amounts are plain USD decimal strings with no `$`, so print the `$` yourself.
+
+- `items_subtotal` — the items, before tax and shipping.
+- `estimated_tax` / `estimated_shipping` — what the retailer is expected to add. `tax_rate_bps` is the tax rate in basis points (`1000` = 10%).
+- `provider_fee` — the provider's fee ($1.00).
+- `estimated_total` — items plus estimated tax, estimated shipping and fee. An estimate: the retailer sets the real tax and shipping.
+- `charged_up_front` — what the wallet is charged when the order is sent. The only charge figure to show the user, and the number the session budget comes from.
+- `max_total` — the provider's price cap, which **excludes** the $1 fee. Never show it as the user's limit or as the charge.
+- `ceiling_applied` — true when a `--max-total` ceiling shaped these numbers.
+- `below_estimate` — true when the charge is below `estimated_total`, so the order will likely fail and be refunded. The Order Summary card adds a warning line for it (see the `shop:checkout` Pre-Checkout Checklist).
+- `note` — text to show under the card, as written, when it is set.
+
+**No `estimate` in the reply** means an older backend: show "Estimate unavailable" with the items subtotal, and no tax, shipping or total line. Never invent a tax or shipping number.
 
 ### What to Do After This Command
 
@@ -397,7 +424,7 @@ Executes the checkout flow: validates cart and shipping, creates order, signs an
 **CRITICAL PREREQUISITES:**
 1. Cart must not be empty.
 2. Shipping profile must be complete.
-3. Agent must have an active spending session with sufficient budget to cover the **checkout charge** (cap + $1 fee — see the Pre-Checkout Checklist), not just the cart subtotal.
+3. Agent must have an active spending session with sufficient budget to cover `estimate.charged_up_front` from `shop:cart view`, not just the cart subtotal.
 
 **CRITICAL: NEVER call this unless the user has explicitly confirmed the purchase.**
 
@@ -413,17 +440,17 @@ The CLI automatically resolves the session ID from the agent config (`current_se
 |----------|------|----------|--------|------------|
 | Confirmed | `--confirmed` | Yes | User must explicitly say "confirm", "buy now", "place order" | Must be present |
 | Session ID | `--session-id` | No | Auto-resolved from agent config. Only pass to override. | Must be an active session with sufficient budget |
-| Max total | `--max-total` | No | Only when the user names a ceiling ("don't spend more than $40") | USD amount ≥ cart subtotal, e.g. `40.00`. Replaces the default cap (subtotal + max(20%, $5)). The wallet is charged this + $1 up front; the unused part is refunded. |
+| Max total | `--max-total` | No | Only when the user names a ceiling ("don't spend more than $20") | USD amount at or above the cart subtotal, e.g. `20.00`. The user's ceiling on the **whole charge**, the $1 provider fee included. The reply carries a re-priced `estimate` — show that, never the number you passed. |
 | Output format | `--output json` | Yes | Always pass | Literal value `json` |
 
 ### Pre-Checkout Checklist
 
 Before calling checkout, you MUST do ALL of the following in order:
 
-1. **Cart is not empty** — run `shop:cart view`. Calculate the **subtotal** by summing each item's price × quantity, then the **charge**: `cap = subtotal + max(0.2 × subtotal, 5.00)` (or the `--max-total` you will pass) and `charge = cap + 1.00`. One order holds at most 10 distinct items from one store.
+1. **Cart is not empty** — run `shop:cart view`. Its `estimate` object holds every money number the confirmation card shows. Copy them; never compute a cap, a charge or a total yourself. One order holds at most 10 distinct items from one store.
 2. **Shipping is complete** — run `shop:shipping view` and check `complete: true` (phone and a first+last name are required).
 3. **Show confirmation dialog** — display the order summary card below and ask for explicit confirmation. Do NOT proceed without a "yes".
-4. **Active spending session** — if none exists, use the **`request-session`** skill with `--separate` (the account allowance never pays checkouts; the checkout **charge** is the budget source — the `form-session-delegation` skill's Path B derives the session parameters from it, no 402 preflight needed), or bind an existing one with the **`attach-session`** skill. A session whose per-tx limit is below the charge fails with `session_rule_exceeded`. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`payment.currency` from `shop:cart view`), with sufficient remaining budget can be reused; a session locked to a different asset fails with `session_asset_forbidden` and needs a fresh session. Tell the user the estimated total so they know what they're approving.
+4. **Active spending session** — if none exists, use the **`request-session`** skill with `--separate` (the account allowance never pays checkouts; `estimate.charged_up_front` is the budget source — the `form-session-delegation` skill's Path B derives the session parameters from it, no 402 preflight needed), or bind an existing one with the **`attach-session`** skill. A session whose per-tx limit is below `estimate.charged_up_front` fails with `session_rule_exceeded`. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`payment.currency` from `shop:cart view`), with sufficient remaining budget can be reused; a session locked to a different asset fails with `session_asset_forbidden` and needs a fresh session. Tell the user the estimated total so they know what they're approving.
 
 **MANDATORY — You MUST show this confirmation card before calling checkout. No exceptions:**
 
@@ -441,8 +468,12 @@ Before calling checkout, you MUST do ALL of the following in order:
   {line1}
   {city}, {state} {postal_code}, {country}
 
-💰 Subtotal:        {sum of price × quantity for all items}
-🧾 Charged up front: {cap + $1.00}  (cap {cap} incl. tax & shipping, + $1 provider fee; the unused part is refunded to your wallet)
+💰 Items:               ${estimate.items_subtotal}
+🧾 Estimated tax:       ${estimate.estimated_tax}
+🚚 Estimated shipping:  ${estimate.estimated_shipping}
+➕ Provider fee:        ${estimate.provider_fee}
+💵 Estimated total:     ${estimate.estimated_total}  (estimate; the retailer sets the real tax and shipping)
+🔒 Charged up front:    ${estimate.charged_up_front}  (what you don't owe comes back to your wallet)
 💳 Payment: {currency} on {chain}
 
 ⚠️  Do you want to place this order?
@@ -455,13 +486,22 @@ Before calling checkout, you MUST do ALL of the following in order:
 | Shipping fields | From `shop:shipping view` response |
 | `{chain}` | From `shop:cart view` response field `payment.chain` |
 | `{currency}` | From `shop:cart view` response field `payment.currency` |
-| Subtotal | Sum of each item's price × quantity. Parse the `$X.XX` price strings. If a price cannot be parsed, show "see cart" instead of a number. |
-| `{cap}` | `--max-total` if the user set one, else subtotal + max(20% of subtotal, $5.00). |
-| Charged up front | `{cap}` + $1.00. |
+| Every money line | From `shop:cart view` response `estimate.*`, the field named on the line. Plain decimal strings with no `$`, so print the `$`. Copy the value; never compute, round or re-derive it. |
+| `estimate.max_total` | Not shown. It is the provider's price cap without the $1 fee, so showing it as the user's limit or as the charge misstates both. |
+
+**When `estimate.below_estimate` is true**, add the warning line kpass prints, directly above the question, with both amounts from the same `estimate`:
+
+```
+Warning: your limit ${estimate.charged_up_front} is below the estimated total ${estimate.estimated_total}; the order will likely fail and be refunded.
+```
+
+**When `estimate.note` is set**, print it under the card as written.
+
+**When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` summed from the cart items, print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax or shipping number.
 
 **Only after the user responds with "yes", "confirm", "place order", or equivalent, proceed to create a session (if needed) and call `shop:checkout`.**
 
-**Session budget:** The checkout deducts the **charge** (cap + $1 fee) from the session's spending budget. If the payment fails (e.g., insufficient balance, provider rejection), the reservation is released and the budget is restored. The provider's later refund of the unused cap goes to the wallet, not back into the session budget. You do not need to manage the budget manually.
+**Session budget:** The checkout deducts `estimate.charged_up_front` from the session's spending budget, so size the session from that number and nothing else. If the payment fails (e.g., insufficient balance, provider rejection), the reservation is released and the budget is restored. The provider's later refund goes to the wallet, not back into the session budget. You do not need to manage the budget manually.
 
 ### Success Output (exit code 0)
 
@@ -478,14 +518,29 @@ Before calling checkout, you MUST do ALL of the following in order:
   "currency": "usdc",
   "chain": "base",
   "destination_chain": "base",
+  "estimate": {
+    "items_subtotal": "12.49",
+    "estimated_tax": "1.03",
+    "estimated_shipping": "0.00",
+    "provider_fee": "1.00",
+    "estimated_total": "14.52",
+    "charged_up_front": "18.49",
+    "tax_rate_bps": 825,
+    "max_total": "17.49",
+    "ceiling_applied": false,
+    "below_estimate": false,
+    "note": ""
+  },
   "_version": "1",
   "status": "success",
-  "hint": "Order placed. Order ID: ord_abc123.",
-  "next_command": "kpass shop:order status --order-id ord_abc123 --output json"
+  "hint": "Order sent to the retailer. Order ID: ord_abc123.",
+  "next_command": "kpass session updates --wait --payment-id ord_abc123 --output json"
 }
 ```
 
-**Note:** The envelope `status` field (`"success"`) is the CLI status. `order_status` is the order's own state: `pending` (provider is placing it with the retailer), `completed` (placed; `total_amount` becomes the actual total + fee and `refund_details` shows the refunded difference), `failed`/`refunded` (full refund by the provider). `total_amount` is what was charged up front (cap + $1); `charged_amount` is the same in USDC base units (6 decimals). `crossmint_order_id` only appears on orders placed before the provider switch.
+**Note:** Exit 0 means the payment was sent, **not** that the retailer accepted the order. `next_command` is the wait that learns the outcome — run it (see "After Checkout" below).
+
+`estimate` is the same object `shop:cart view` returns, re-priced when you passed `--max-total`; `estimate.charged_up_front` is the charge to quote the user. The envelope `status` field (`"success"`) is the CLI status. `order_status` is the order's own state: `pending` (provider is placing it with the retailer), `completed` (placed, with the real total known and the difference refunded), `failed`/`refunded` (full refund by the provider). `total_amount` is what was charged up front and `charged_amount` is the same in USDC base units (6 decimals); both are legacy figures — quote `estimate.charged_up_front` instead. `crossmint_order_id` only appears on orders placed before the provider switch.
 
 ### Error Output — Cart Empty (exit code 2, `error_code: "cart_empty"`)
 
@@ -513,7 +568,7 @@ Recovery: You called checkout without `--confirmed`. The `--confirmed` flag is r
 ```json
 {"status": "error", "error": "No active session."}
 ```
-Recovery: Create a spending session first using the **`request-session`** skill with the checkout charge (cap + $1 fee) as the budget source.
+Recovery: Create a spending session first using the **`request-session`** skill with `estimate.charged_up_front` as the budget source.
 
 ### Error Output — No Session Private Key (exit code 3)
 
@@ -534,14 +589,14 @@ Recovery: The session credentials don't match what the server expects. Re-create
 ```json
 {"_version": "1", "status": "error", "error": "payment amount exceeds max_total_amount", "error_code": "session_total_exceeded", "hint": "This spending session is used up. Stop and tell the user. Do not switch on your own: a new separate session (create --separate --preview first) or paying from the account allowance (--use-allowance) needs their yes.", "next_command": ""}
 ```
-Recovery: The checkout session's budget is too small for the checkout charge (cap + $1 fee, not the bare subtotal). Stop and put the CLI's `user_message` in your reply. A new checkout session needs the user's yes: **`request-session`** with `--separate` (preview first), sized per Path B of **`form-session-delegation`**. The account allowance never pays checkouts.
+Recovery: The checkout session's budget is too small for `estimate.charged_up_front` (not the bare subtotal). Stop and put the CLI's `user_message` in your reply. A new checkout session needs the user's yes: **`request-session`** with `--separate` (preview first), sized per Path B of **`form-session-delegation`**. The account allowance never pays checkouts.
 
 ### Error Output — Per-Transaction Limit Exceeded (exit code 6, `error_code: "session_rule_exceeded"`)
 
 ```json
 {"_version": "1", "status": "error", "error": "payment amount exceeds max_amount_per_tx", "error_code": "session_rule_exceeded", "hint": "Payment amount exceeds the session's per-transaction limit. Tell the user. A new separate session with a higher per-call limit needs their yes: run create with --separate --preview first.", "next_command": ""}
 ```
-Recovery: The checkout charge (cap + $1 fee) exceeds the session's per-transaction limit. Tell the user. A new checkout session with a higher per-call limit needs their yes: **`request-session`** with `--separate` (preview first), sized per Path B of **`form-session-delegation`**.
+Recovery: `estimate.charged_up_front` exceeds the session's per-transaction limit. Tell the user. A new checkout session with a higher per-call limit needs their yes: **`request-session`** with `--separate` (preview first), sized per Path B of **`form-session-delegation`**.
 
 ### Error Output — Wallet Not Found (exit code 4)
 
@@ -604,11 +659,11 @@ The CLI has a 5-minute timeout for checkout. If it still times out, the payment 
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎉 Order Placed!
+📨 Order Sent to the Retailer
 
 📦 Order ID:          {order_id}
 🧾 Provider Order:    {provider_order_id}
-💰 Charged up front:  {total_amount} {currency} on {chain} (cap {max_total} + $1 fee; unused part refunded)
+🔒 Charged up front:  ${estimate.charged_up_front} {currency} on {chain}  (what you don't owe comes back to your wallet)
 🔗 Tx Hash:           {tx_hash}
 📋 Status:            {order_status}
 
@@ -620,12 +675,27 @@ Track with: kpass shop:order status --order-id {order_id} --output json
 |---|---|
 | `{order_id}` | From JSON field `order_id` |
 | `{provider_order_id}` | From JSON field `provider_order_id` (fall back to `crossmint_order_id` on older orders) |
-| `{total_amount}` | From JSON field `total_amount` |
-| `{max_total}` | From JSON field `max_total` |
+| `${estimate.charged_up_front}` | From JSON field `estimate.charged_up_front` — the one charge figure. Do not show `max_total`: it is the cap without the $1 fee. |
 | `{currency}` | From JSON field `currency` — uppercase (e.g., `USDC`) |
 | `{chain}` | From JSON field `chain` |
 | `{tx_hash}` | From JSON field `destination_tx_hash` (or `tx_hash` when present) |
 | `{order_status}` | From JSON field `order_status` |
+
+### After Checkout — Wait for the Retailer's Answer
+
+Checkout returns when the payment is sent, before the retailer has decided. Until you wait, the user does not learn whether the order was placed, why it failed, or whether a refund arrived.
+
+1. **Say what happened**, using `estimate.charged_up_front` as the amount: "Order sent to the retailer; $18.49 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
+2. **Run the reply's `next_command`.** It is the wait, with the order id as the payment id. Pass the id through a single-quoted shell variable, as with every dynamic value:
+   ```bash
+   ORDER_ID='<order_id from the checkout reply, single-quoted, unmodified>'
+   kpass session updates --wait --payment-id "$ORDER_ID" --output json
+   ```
+3. **Relay every `user_message` verbatim** — the reply's own, and each entry's in `updates[]`. They carry the plain failure reason, the price warning with both amounts, the refund due, and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them, and never add a number of your own.
+4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet: run the `next_command` that reply carries, and relay what comes back. A refund confirms on-chain about 20 minutes after it arrives, so the wait can span several rounds.
+5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up.
+
+`updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user; `final` marks the entry that ends this order's story. The on-demand view of the same facts is `shop:order status`.
 
 ---
 
@@ -657,6 +727,14 @@ kpass shop:order status --order-id <ID> --output json
   "total_amount": "$15.49",
   "max_total": "17.49",
   "charged_amount": "18490000",
+  "charged": "18.49",
+  "actual_total": "15.49",
+  "price_warning": "The retailer's total $15.49 came out above the $14.52 estimate you approved.",
+  "failure_message": "",
+  "refund_due": "3.00",
+  "refund_unconfirmed": "0.00",
+  "refunded_confirmed": "3.00",
+  "refunds": [{"amount": "3000000", "tx_hash": "0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512", "state": "confirmed"}],
   "merchant_order_ids": ["113-1234567-1234567"],
   "refund_details": {"status": "completed", "amount": "3000000", "currency": "usdc", "chain": "base"},
   "currency": "usdc",
@@ -668,7 +746,16 @@ kpass shop:order status --order-id <ID> --output json
 }
 ```
 
-**Read the order state from `order_status`, never from `status`** — the envelope's `status` is the CLI result (`"success"`) and shadows the backend's order field. `order_status` values: `pending` (being placed), `completed` (placed with the retailer — `merchant_order_ids` is the retailer's order number and `refund_details.amount` the unused cap refunded to the wallet, in USDC base units), `failed` (`failure_reason` carries the provider code, e.g. `max_price_exceeded`, `out_of_stock`; the full charge is refunded), `refunded` (cancelled by the retailer; full refund). `payment_status`: `charged` → `settled` | `refunded`.
+**Read the order state from `order_status`, never from `status`** — the envelope's `status` is the CLI result (`"success"`) and shadows the backend's order field. `order_status` values: `pending` (being placed), `completed` (placed with the retailer — `merchant_order_ids` is the retailer's order number and `refunded_confirmed` the difference already back in the wallet), `failed` (`failure_message` gives the plain reason and `failure_reason` the provider code, e.g. `max_price_exceeded`, `out_of_stock`; the whole charge is refunded), `refunded` (cancelled by the retailer; full refund). `payment_status`: `charged` → `settled` | `refunded`.
+
+**Refunds and the real total.** This is the on-demand view of what the post-checkout wait relays. Give the user kpass's own text and never work a refund out yourself.
+
+- `charged` is what was charged up front; `actual_total` is the retailer's real total, once known. Leave the real total out of the card until it is set.
+- `price_warning` is set when the real total came out above the estimate the user approved. Tell the user both amounts exactly as it states them.
+- `failure_message` is the plain reason the order failed. Give it as written; do not translate the provider code (`max_price_exceeded`, `out_of_stock`) yourself.
+- `refund_due` is owed but not yet confirmed on-chain. Relay it as `Refund due: $X (not yet confirmed)` and say it is not yet confirmed. `refund_unconfirmed` is the part still confirming.
+- `refunded_confirmed` is the part confirmed on-chain, and the only money the user actually has back. `refunds[]` entries carry `{amount, tx_hash, state}`, `state` being `confirmed` or `confirming`. `amount` is in USDC base units (6 decimals), so prefer kpass's text lines (`Refund: $X USDC, confirmed, tx 0x…`, `Nothing kept: $X came back.`) over doing the division.
+- Never call a refund done, complete or back in the wallet before kpass shows it confirmed. A confirmation takes about 20 minutes on Base after the refund arrives.
 
 **Note:** This endpoint does NOT include delivery status. For delivery tracking, use `shop:order delivery`.
 
@@ -684,12 +771,22 @@ Check the order ID is correct.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📦 Order Status
 
-  📋 Order:     {order_id}
-  📋 Status:    {order_status}
-  💳 Payment:   {payment_status}
-  🔗 Tx Hash:   {tx_hash}
+  📋 Order:      {order_id}
+  📋 Status:     {order_status}
+  💳 Payment:    {payment_status}
+  💰 Charged:    ${charged}
+  🧾 Real total: ${actual_total}
+  ↩️  Refund:     ${refunded_confirmed} confirmed, tx {refunds[0].tx_hash}
+  🔗 Tx Hash:    {tx_hash}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
+
+Card rules, in order:
+
+- Leave out `🧾 Real total` until `actual_total` is set, and `↩️  Refund` when no refund is due or confirmed.
+- While a refund is outstanding, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only a confirmed refund gets the amount-and-tx form shown above, with the **full** hash, never a truncated one.
+- When `price_warning` is set, add it under the card as written, with both amounts.
+- When `failure_message` is set, add it under the card as written.
 
 If the user asks about delivery or tracking, use `shop:order delivery` instead.
 

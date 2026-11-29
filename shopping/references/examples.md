@@ -125,8 +125,12 @@ kpass shop:shipping update --name "Jane Doe" --email "jane@example.com" --line1 
   456 Oak Ave
   Austin, TX 78701, US
 
-💰 Subtotal:        $9.99
-🧾 Charged up front: $15.99  (cap $14.99 incl. tax & shipping, + $1 provider fee; the unused part is refunded to your wallet)
+💰 Items:               $9.99
+🧾 Estimated tax:       $0.82
+🚚 Estimated shipping:  $0.00
+➕ Provider fee:        $1.00
+💵 Estimated total:     $11.81  (estimate; the retailer sets the real tax and shipping)
+🔒 Charged up front:    $15.99  (what you don't owe comes back to your wallet)
 💳 Payment: USDC on base
 
 ⚠️  Do you want to place this order?
@@ -137,36 +141,58 @@ kpass shop:shipping update --name "Jane Doe" --email "jane@example.com" --line1 
 
 **Step 6: User confirms.** User says "yes, place the order".
 
-Cart subtotal is $9.99, so the checkout charge is cap $14.99 (subtotal + $5 floor) + $1 fee = $15.99. Agent needs a spending session — uses the **`request-session`** skill with that charge as the budget source. Example delegation:
+`estimate.charged_up_front` from the cart view is $15.99, so that is the session's budget source — no arithmetic of the agent's own. Agent needs a spending session, so it uses the **`request-session`** skill. Example delegation:
 
 ```json
-{"task":{"summary":"Shopping checkout — cart subtotal $9.99, charge up to $15.99"},"payment_policy":{"max_amount_per_tx":"20","max_total_amount":"20","ttl_seconds":3600}}
+{"task":{"summary":"Shopping checkout — estimated total $11.81, charged up front $15.99"},"payment_policy":{"max_amount_per_tx":"20","max_total_amount":"20","ttl_seconds":3600}}
 ```
 
-The `form-session-delegation` skill (Path B) derives the parameters (per-tx limit, total budget, TTL) from the charge. Create it with `kpass session create --delegation "$DELEGATION_JSON" --separate --output json` (the account allowance never pays checkouts), put the reply's `user_message` (link and limits) in your reply, then wait. The user approves the session via passkey.
+The `form-session-delegation` skill (Path B) derives the parameters (per-tx limit, total budget, TTL) from `estimate.charged_up_front`. Create it with `kpass session create --delegation "$DELEGATION_JSON" --separate --output json` (the account allowance never pays checkouts), put the reply's `user_message` (link and limits) in your reply, then wait. The user approves the session via passkey.
 
 Once the session is active (session ID is automatically saved in agent config), run checkout:
 ```bash
 kpass shop:checkout --confirmed --output json
 ```
-The checkout automatically uses the current session and deducts the charge ($15.99) from its budget; the provider refunds the unused part of the cap to the wallet once the real total is known.
+The checkout automatically uses the current session and deducts `estimate.charged_up_front` from its budget.
 
 **Agent says:**
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎉 Order Placed!
+📨 Order Sent to the Retailer
 
 📦 Order ID:          ord_abc123
 🧾 Provider Order:    550e8400-e29b-41d4-a716-446655440000
-💰 Charged up front:  $15.99 USDC on base (cap 14.99 + $1 fee; unused part refunded)
+🔒 Charged up front:  $15.99 USDC on base  (what you don't owe comes back to your wallet)
 🔗 Tx Hash:           0xdeadbeef...
 📋 Status:            pending
 
 Track with: kpass shop:order status --order-id ord_abc123 --output json
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Your order is placed! I'll keep the order ID so you can check status anytime.
+Order sent to the retailer; $15.99 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed.
 ```
+
+---
+
+**Step 6b: Wait for the retailer's answer.** The checkout reply's `next_command` is the wait, so the agent runs it instead of stopping at the receipt:
+
+```bash
+ORDER_ID='ord_abc123'
+kpass session updates --wait --payment-id "$ORDER_ID" --output json
+```
+
+First reply: `"status": "still_held"` with one entry whose `user_message` is "Order placed with the retailer, order number 113-1234567-1234567. Real total $11.81. Refund due: $4.18 (not yet confirmed)." The agent relays that line as written and runs the reply's `next_command` again.
+
+Second reply: `"status": "decided"` with a `final` entry whose `user_message` is "Refund: $4.18 USDC, confirmed, tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512. You paid $11.81 of the $15.99 charged."
+
+**Agent says (each `user_message` verbatim, nothing added):**
+```
+Order placed with the retailer, order number 113-1234567-1234567. Real total $11.81. Refund due: $4.18 (not yet confirmed).
+
+Refund: $4.18 USDC, confirmed, tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512. You paid $11.81 of the $15.99 charged.
+```
+
+The refund confirmed about 20 minutes after it arrived. Until that second reply the agent said "not yet confirmed" and never called the money returned.
 
 ---
 
@@ -181,10 +207,13 @@ kpass shop:order status --order-id ord_abc123 --output json
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📦 Order Status
 
-  📋 Order:     ord_abc123
-  📋 Status:    completed
-  💳 Payment:   confirmed
-  🔗 Tx Hash:   0xdeadbeef...
+  📋 Order:      ord_abc123
+  📋 Status:     completed
+  💳 Payment:    settled
+  💰 Charged:    $15.99
+  🧾 Real total: $11.81
+  ↩️  Refund:     $4.18 confirmed, tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512
+  🔗 Tx Hash:    0xdeadbeef...
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
@@ -226,7 +255,7 @@ kpass shop:cart view --output json
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Subtotal: $32.82 (up to $40.38 will be charged at checkout — a $39.38 cap plus the $1 provider fee — and the unused part is refunded). Ready to checkout, or want to keep shopping?
+Items come to $32.82. The cart view's `estimate` says the estimated total is $36.53 and $40.38 is charged up front, with what you don't owe coming back to your wallet. Ready to checkout, or want to keep shopping?
 ```
 
 ---
@@ -261,7 +290,65 @@ kpass shop:cart add --provider amazon --external-id B0CXYYWL6G --quantity 2 --ou
 ```
 ⚠️ Checkout failed — your wallet doesn't have enough {currency} on {chain} to cover this order.
 
-Checkout charges up to $15.99 in {currency} (the $14.99 cap plus the $1 provider fee). You can check your wallet balance with the `wallet-send` skill, or fund your wallet before trying again.
+Checkout charges $15.99 in {currency} up front, the figure from the cart's `estimate.charged_up_front`. You can check your wallet balance with the `wallet-send` skill, or fund your wallet before trying again.
 ```
 
 **Agent does NOT auto-retry.** The user needs to fund the wallet first.
+
+---
+
+## Order Fails and Is Refunded
+
+**Context:** The user confirmed a $24.99 espresso grinder. The cart view's `estimate` read items $24.99, estimated tax $2.06, estimated shipping $0.00, provider fee $1.00, estimated total $28.05, charged up front $31.99. Checkout succeeded, so the payment is sent — the retailer has not answered yet.
+
+**Agent says, with the receipt card:** "Order sent to the retailer; $31.99 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
+
+**Step 1: Wait.** The checkout reply's `next_command`:
+```bash
+ORDER_ID='ord_7h2k9m'
+kpass session updates --wait --payment-id "$ORDER_ID" --output json
+```
+Reply: `"status": "still_held"`, one entry, `user_message`: "The retailer could not place this order: the item is out of stock. Nothing was bought. Refund due: $31.99 (not yet confirmed)."
+
+**Agent says (verbatim):**
+```
+The retailer could not place this order: the item is out of stock. Nothing was bought. Refund due: $31.99 (not yet confirmed).
+```
+
+The agent does **not** retry the checkout, does not re-add the item, and does not tell the user the money is back — the refund is not confirmed yet. It runs the `next_command` the reply carried.
+
+**Step 2: Wait again.** Reply: `"status": "decided"`, the `final` entry's `user_message`: "Nothing kept: $31.99 came back. Refund confirmed, tx 0x4b81ad90e3c72f15a6d8be4409c13f7a2e85d6b0719fc43a8d25e6107b9af3cc."
+
+**Agent says (verbatim):**
+```
+Nothing kept: $31.99 came back. Refund confirmed, tx 0x4b81ad90e3c72f15a6d8be4409c13f7a2e85d6b0719fc43a8d25e6107b9af3cc.
+```
+
+Then, and only then: "Want me to look for an espresso grinder that's in stock?"
+
+---
+
+## Order Placed, Real Total Above the Estimate, Partly Refunded
+
+**Context:** The user confirmed a two-item cart. The Order Summary card showed items $15.49, estimated tax $1.28, estimated shipping $0.00, provider fee $1.00, estimated total **$17.77**, charged up front **$22.29**. The retailer's real tax and shipping came out higher than estimated.
+
+**Step 1: Checkout, then wait.** Agent says "Order sent to the retailer; $22.29 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed.", then runs the reply's `next_command`:
+```bash
+ORDER_ID='ord_3p8q1t'
+kpass session updates --wait --payment-id "$ORDER_ID" --output json
+```
+Reply: `"status": "still_held"`, one entry, `user_message`: "Order placed with the retailer, order number 114-7654321-7654321. Real total $18.15. Refund due: $4.14 (not yet confirmed). Warning: the retailer's total $18.15 came out above the $17.77 estimate you approved."
+
+**Agent says (verbatim, both amounts included because the message carries them):**
+```
+Order placed with the retailer, order number 114-7654321-7654321. Real total $18.15. Refund due: $4.14 (not yet confirmed). Warning: the retailer's total $18.15 came out above the $17.77 estimate you approved.
+```
+
+**Step 2: Wait again.** About twenty minutes later the refund confirms on Base. Reply: `"status": "decided"`, the `final` entry's `user_message`: "Refund: $4.14 USDC, confirmed, tx 0xc17e52ba6d4908f3e71ca2b5d06843f9a7e2cb15804d6f39ab7e21c5069d4a8f. You paid $18.15 of the $22.29 charged."
+
+**Agent says (verbatim):**
+```
+Refund: $4.14 USDC, confirmed, tx 0xc17e52ba6d4908f3e71ca2b5d06843f9a7e2cb15804d6f39ab7e21c5069d4a8f. You paid $18.15 of the $22.29 charged.
+```
+
+The numbers close: $22.29 charged = $18.15 real total + $4.14 refunded. The agent read all three from kpass and added none of them. Asked later, `kpass shop:order status --order-id ord_3p8q1t --output json` shows the same facts on demand, with `price_warning` carrying the warning and `refunded_confirmed` the $4.14.
