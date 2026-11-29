@@ -189,7 +189,7 @@ Read this when you need to model what a full shopping conversation looks like.
 | Exit Code | Meaning | Error Message Pattern | Recovery Action |
 |-----------|---------|----------------------|-----------------|
 | 0 | Success | `status: "success"` | Present the result using the appropriate display card. |
-| 1 | Network error / service unavailable | `network error: ...`, `context deadline exceeded`, `treasury relay is paused`, `service is temporarily unavailable` | For `shop:search`/`shop:cart`/`shop:shipping` (no money moved): retry after 10–30 seconds. **For `shop:checkout` specifically: do NOT blindly retry** — a timeout doesn't mean the order wasn't placed. Check `shop:order list` / `activity` to confirm the previous attempt didn't succeed before retrying (see "Error Output — Payment Provider Timeout" in `@references/commands.md`). |
+| 1 | Network error / service unavailable | `network error: ...`, `context deadline exceeded`, `treasury relay is paused`, `service is temporarily unavailable` | For `shop:search`/`shop:cart`/`shop:shipping` (no money moved): retry after 10–30 seconds. **For `shop:checkout` specifically: do NOT blindly retry** — a timeout doesn't mean the order wasn't placed. Follow the `shop_checkout_in_flight` recovery in `@references/commands.md`, which decides it from the newest `shop:order list` entry. Whether to retry turns on `provider_order_id`, not on the order's state: an entry that has one means wait on it, and the `failed` marker row with none is the one case a retry recovers. |
 | 2 | Usage error | `Missing --query flag`, `Missing required flags`, `error_code: "checkout_not_confirmed"`, `"cart_empty"`, `"shipping_incomplete"`, `"cart_item_invalid_price"`, `"shop_cart_too_large"`, `"shop_cart_mixed_retailers"`, `"shop_max_total_invalid"`, `"checkout_rejected_by_merchant"`, `No active session` | Fix the command flags or complete the prerequisite (fill cart, complete shipping incl. phone, add `--confirmed`, create a session, trim the cart to 10 distinct items, raise `--max-total`). Check `error_code` for the specific issue. No money moved. |
 | 3 | Auth error | `Agent not registered`, `invalid authorization header` | Register the agent: `kpass agent:register --type <agent-type> --output json` (use your agent's identity). If that fails with "Not logged in", use **`authenticate-user`** first. |
 | 4 | Not found | `order not found`, `user wallet not found` | Check the ID is correct. For wallet errors, re-run login. |
@@ -222,7 +222,7 @@ Read this when you need to model what a full shopping conversation looks like.
 - The provider's payment challenge could not be settled from this wallet, or it refused the signed payment. No money moved. Retry once after a minute; if it persists, report it — do not change the cart.
 
 **`error_code: "shop_checkout_in_flight"` (exit code 1):**
-- The payment was sent but the provider's answer was lost. The order may or may not exist. Run `shop:order list` first. If no order for this cart shows, retry the same checkout — the retry re-presents the same idempotency key and recovers the order instead of charging twice. If one does show, in any state, do not retry: wait on it with `kpass session updates --wait --payment-id <order_id> --output json`, which is how the user still gets told the outcome.
+- The payment was sent but the provider's answer was lost. Checkout writes the order row before it pays, so this error leaves a `failed` row with no `provider_order_id`: that is Passport's marker for the lost answer, not a provider outcome, and waiting on it returns nothing. Run `kpass shop:order list --output json` and read the newest entry. **`provider_order_id` decides it, not the order's state.** No `provider_order_id` on a `failed` row means retry the *identical* checkout (same session, same cart and prices, same `--max-total` or none), which re-presents the same idempotency key and recovers the order instead of charging twice. A `provider_order_id` on any state means do not retry: wait on it with `kpass session updates --wait --payment-id <order_id> --output json`. `pending` with no `provider_order_id` means re-check the list in a minute. Full table in `@references/commands.md`.
 
 **`error_code: "checkout_not_confirmed"` (exit code 2):**
 - You forgot `--confirmed`. Always pass this flag — but only after the user explicitly confirmed.
@@ -249,7 +249,8 @@ Read this when you need to model what a full shopping conversation looks like.
 - The payment service is paused or temporarily unavailable (`"treasury relay is paused"`, `"too many undercollected payments"`). Wait a few minutes and retry.
 
 **Timeout errors (exit code 1):**
-- The payment provider can be slow in staging. Retry after 30 seconds. If persistent, try again later.
+- On `shop:search`, `shop:cart` and `shop:shipping`, where no money moves: the provider can be slow in staging, so retry after 30 seconds, and if it persists try again later.
+- **On `shop:checkout`, never retry on a timeout.** The payment may already be sent, so a blind retry buys a second charge. Go to the `shop_checkout_in_flight` recovery in `@references/commands.md` and follow it.
 
 ---
 

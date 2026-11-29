@@ -192,7 +192,7 @@ kpass shop:cart view --output json
   ],
   "item_count": 1,
   "payment": {
-    "chain": "ethereum-sepolia",
+    "chain": "base",
     "currency": "USDC"
   },
   "estimate": {
@@ -223,7 +223,7 @@ kpass shop:cart view --output json
 - `estimated_total` — items plus estimated tax, estimated shipping and fee. An estimate: the retailer sets the real tax and shipping.
 - `charged_up_front` — what the wallet is charged when the order is sent. The only charge figure to show the user, and the number the session budget comes from.
 - `max_total` — the provider's price cap, which **excludes** the $1 fee. Never show it as the user's limit or as the charge. It is not the `--max-total` you passed either: the flag is a ceiling on the whole charge, so this field reads a dollar lower.
-- `ceiling_applied` — true when a `--max-total` ceiling shaped these numbers.
+- `ceiling_applied` — true only when a `--max-total` ceiling actually **lowered** the charge, which is when the ceiling minus the $1 fee sits under the default cap. A ceiling above that is accepted and changes nothing, and comes back false.
 - `below_estimate` — true when the charge is below `estimated_total`, so the order will likely fail and be refunded. The Order Summary card adds a warning line for it (see the `shop:checkout` Pre-Checkout Checklist).
 - `note` — text to show under the card, as written, when it is set.
 
@@ -653,11 +653,18 @@ Recovery: No money moved. Retry once after a minute. If it persists, tell the us
 ```json
 {"_version": "1", "status": "error", "error": "checkout outcome unknown; check order list before retrying: ...", "error_code": "shop_checkout_in_flight", "hint": "", "next_command": "kpass shop:order list --output json"}
 ```
-Recovery: The payment was sent but the provider's answer was lost. Run `shop:order list`. Retry only if it shows **no** order for this cart, and then re-run the exact same `kpass shop:checkout --confirmed` (same session, same cart, same `--max-total` or none) so it re-presents the same idempotency key and recovers instead of charging twice. Change the cart, a price or the ceiling and the key changes with them, which is a second order and a second charge. If any order for this cart shows, in **any** state, do not retry: wait on it with `kpass session updates --wait --payment-id <order_id> --output json`. A `failed` order with no `provider_order_id` is still an order in the list, and `pending` means sent and undecided, not absent.
+Recovery: the payment was sent but the provider's answer was lost. Checkout writes the order row **before** it pays, and this error marks that row `failed` with no `provider_order_id`, so the newest entry is Passport's own marker for the lost answer, not a provider outcome. Waiting on it returns nothing, because the poller skips rows that have no provider order id. Run `kpass shop:order list --output json`, read the **first** entry (the list is newest first), and check `created_at` is from the last few minutes and its `items` match the cart, so you know it is this attempt. Then:
+
+| First entry | What it means | What to do |
+|---|---|---|
+| `failed`, **no** `provider_order_id` | The payment's outcome is unknown. This is the marker row. | Retry the **exact same** checkout: `kpass shop:checkout --confirmed` with the same session, the same cart and prices, and the same `--max-total` or none. That re-presents the same idempotency key, so Zinc answers with the existing order if the first payment landed, and places it once if it did not. Never change the cart or the ceiling first: that changes the key, which is a second order and a second charge. |
+| Has a `provider_order_id`, any state | The provider did record the order. | Do not retry. Wait on it: `kpass session updates --wait --payment-id <order_id> --output json`. |
+| `pending`, no `provider_order_id` | The CLI gave up while the backend was still working. | Do not retry. Re-check the list after a minute. |
+| Nothing from this attempt | Nothing was recorded. | Retry the exact same checkout, as in the first row. |
 
 ### Error Output — Payment Provider Timeout (exit code 1)
 
-The CLI has a 5-minute timeout for checkout. If it still times out, the payment may have been sent but the provider's answer was not received in time. Check `shop:order list` to see if the order was recorded, and `kpass activity` to see the payment attempt status. Retrying the same cart is safe (same idempotency key) only once the list shows no order for it at all; an order in any state, `pending` included, means wait on it rather than retry.
+The CLI has a 5-minute timeout for checkout. If it still times out, the payment may have been sent but the provider's answer was not received in time. Check `shop:order list` to see if the order was recorded, and `kpass activity` to see the payment attempt status. Recover it exactly as `shop_checkout_in_flight` above: read the newest `shop:order list` entry and follow that table. A retry is safe only when it is the identical checkout, with the same session, the same cart and prices, and the same `--max-total` or none, because that is what keeps the idempotency key the same. An entry that already carries a `provider_order_id` means wait on it rather than retry.
 
 ### What to Do After This Command
 
@@ -670,7 +677,6 @@ The CLI has a 5-minute timeout for checkout. If it still times out, the payment 
 📦 Order ID:          {order_id}
 🧾 Provider Order:    {provider_order_id}
 🔒 Charged up front:  ${estimate.charged_up_front} {currency} on {chain}  (what you don't owe comes back to your wallet)
-                      (no `estimate`? print {total_amount} here with no `$` of your own)
 🔗 Tx Hash:           {tx_hash}
 📋 Status:            {order_status}
 
@@ -705,7 +711,7 @@ Checkout returns when the payment is sent, before the retailer has decided. Unti
 
 `updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user. **Your exit condition is `status: "decided"`, not `final`.** Keep running `next_command` until the reply says `decided`; kpass ends the wait on a final entry of a kind it knows, so the two agree, and `status` is the one you read.
 
-Which entry carries `final` follows what is still owed. A failed or cancelled order is never final: `shop_order_failed` and `shop_order_cancelled` always arrive `final: false`, because the money is still coming back. A placed order is final only when nothing is owed back, so a placed order with a refund due is not final either. In both of those cases the wait stays open until the refund confirms, and that refund-confirmed entry is the final one. So a failed order's story ends on its refund, not on its failure, and stopping at the failure leaves the user never told their money came back. The on-demand view of the same facts is `shop:order status`.
+Which entry carries `final` follows what is still owed. A failed or cancelled order is never final: `shop_order_failed` and `shop_order_cancelled` always arrive `final: false`, because the money is still coming back. A placed order is final only when nothing is owed back, so a placed order with a refund due is not final either. In both of those cases the wait stays open until the refund confirms, and the refund-confirmed entry that leaves **nothing** still due is the final one. A refund that confirms with money still owed is itself `final: false`, which is what its " $X is still due." tail tells you. So a failed order's story ends on its last refund, not on its failure, and stopping at the failure leaves the user never told their money came back. The on-demand view of the same facts is `shop:order status`.
 
 ---
 
@@ -886,10 +892,21 @@ kpass shop:order list --output json
   "orders": [
     {
       "order_id": "ord_abc123",
+      "provider_order_id": "550e8400-e29b-41d4-a716-446655440000",
       "order_status": "completed",
-      "payment_status": "confirmed",
+      "payment_status": "settled",
+      "created_at": "2026-11-29T13:41:08Z",
+      "items": [{"product_locator": "amazon:B0CXYYWL6G", "title": "Maxwell House Coffee 27.5oz", "price": "$12.49", "quantity": 1}],
+      "item_count": 1,
+      "charged": "$25.73",
+      "total_amount": "$21.49",
+      "failure_reason": "",
+      "failure_message": "",
+      "refund_due": "$4.24",
+      "refund_unconfirmed": "$0.00",
+      "refunded_confirmed": "$4.24",
       "currency": "usdc",
-      "chain": "ethereum-sepolia"
+      "chain": "base"
     }
   ],
   "_version": "1",
@@ -898,3 +915,5 @@ kpass shop:order list --output json
   "next_command": ""
 }
 ```
+
+Each entry is a full order-status object, so it carries the same fields and the same `$`-prefixed amounts as `shop:order status`. **The list is newest first**, and `provider_order_id` is omitted entirely when the order has none, which is what the `shop_checkout_in_flight` recovery turns on. `created_at` and `items` are how you tell the newest entry is the attempt you just made.
