@@ -352,3 +352,34 @@ Refund: $4.14 USDC, confirmed, tx 0xc17e52ba6d4908f3e71ca2b5d06843f9a7e2cb15804d
 ```
 
 The numbers close: $22.29 charged = $18.15 real total + $4.14 refunded. The agent read all three from kpass and added none of them. Asked later, `kpass shop:order status --order-id ord_3p8q1t --output json` shows the same facts on demand, with `price_warning` carrying the warning and `refunded_confirmed` the $4.14.
+
+---
+
+## The User Names a Ceiling
+
+**Context:** Same cart as above, but the user says "order it, but don't spend more than $20".
+
+**Step 1: The card still shows the cart view's numbers.** `shop:cart view` knows nothing about a ceiling, so its `estimate` reads items $15.49, estimated tax $1.28, estimated shipping $0.00, provider fee $1.00, estimated total $17.77, charged up front **$22.29**. The agent shows that card and names the ceiling beside it:
+
+```
+🔒 Charged up front:    $22.29  (what you don't owe comes back to your wallet)
+```
+
+"That's the charge without your limit. I'll cap it at $20.00, as you asked — checkout will come back with the capped figure."
+
+**Step 2: Pass the ceiling.** It is the ceiling on the whole charge, the $1 fee included:
+```bash
+kpass shop:checkout --confirmed --max-total 20.00 --output json
+```
+
+**Step 3: Show what checkout actually priced.** The reply's `estimate` comes back with `"ceiling_applied": true`, `"max_total": "19.00"` (the cap without the fee) and `"charged_up_front": "20.00"`. The receipt quotes $20.00, not $22.29 and not the 19.00 the agent never showed:
+
+```
+🔒 Charged up front:  $20.00 USDC on base  (what you don't owe comes back to your wallet)
+```
+
+"Order sent to the retailer; $20.00 was charged up front, inside the $20 limit you set. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
+
+Then the wait, as above.
+
+**Had the user said $17 instead,** checkout's `estimate` would carry `"charged_up_front": "17.00"` with `"below_estimate": true`, because $17.00 sits under the $17.77 estimated total. The agent relays kpass's line before waiting: "Warning: your limit $17.00 is below the estimated total $17.77; the order will likely fail and be refunded."

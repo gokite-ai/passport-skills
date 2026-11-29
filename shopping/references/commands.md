@@ -218,11 +218,11 @@ kpass shop:cart view --output json
 **`estimate` — every money number the user sees.** The backend prices the order. You copy these values and never compute, round or re-derive one. Amounts are plain USD decimal strings with no `$`, so print the `$` yourself.
 
 - `items_subtotal` — the items, before tax and shipping.
-- `estimated_tax` / `estimated_shipping` — what the retailer is expected to add. `tax_rate_bps` is the tax rate in basis points (`1000` = 10%).
+- `estimated_tax` / `estimated_shipping` — what the retailer is expected to add. `tax_rate_bps` is the tax rate in basis points (`1000` = 10%), there to explain the tax line if the user asks. It is not an input for you to multiply by: `estimated_tax` is already the number to show.
 - `provider_fee` — the provider's fee ($1.00).
 - `estimated_total` — items plus estimated tax, estimated shipping and fee. An estimate: the retailer sets the real tax and shipping.
 - `charged_up_front` — what the wallet is charged when the order is sent. The only charge figure to show the user, and the number the session budget comes from.
-- `max_total` — the provider's price cap, which **excludes** the $1 fee. Never show it as the user's limit or as the charge.
+- `max_total` — the provider's price cap, which **excludes** the $1 fee. Never show it as the user's limit or as the charge. It is not the `--max-total` you passed either: the flag is a ceiling on the whole charge, so this field reads a dollar lower.
 - `ceiling_applied` — true when a `--max-total` ceiling shaped these numbers.
 - `below_estimate` — true when the charge is below `estimated_total`, so the order will likely fail and be refunded. The Order Summary card adds a warning line for it (see the `shop:checkout` Pre-Checkout Checklist).
 - `note` — text to show under the card, as written, when it is set.
@@ -489,11 +489,13 @@ Before calling checkout, you MUST do ALL of the following in order:
 | Every money line | From `shop:cart view` response `estimate.*`, the field named on the line. Plain decimal strings with no `$`, so print the `$`. Copy the value; never compute, round or re-derive it. |
 | `estimate.max_total` | Not shown. It is the provider's price cap without the $1 fee, so showing it as the user's limit or as the charge misstates both. |
 
-**When `estimate.below_estimate` is true**, add the warning line kpass prints, directly above the question, with both amounts from the same `estimate`:
+**When `estimate.below_estimate` is true**, add this line directly above the question, in kpass's own words, both amounts filled from the same `estimate`:
 
 ```
 Warning: your limit ${estimate.charged_up_front} is below the estimated total ${estimate.estimated_total}; the order will likely fail and be refunded.
 ```
+
+No field carries that sentence — you fill it. "your limit" holds when `ceiling_applied` is true; when it is false the shortfall is the provider's own cap, so say "the cap" rather than "your limit" and leave the rest of the line alone.
 
 **When `estimate.note` is set**, print it under the card as written. If it already carries the same warning as the line above, print the warning once.
 
@@ -544,7 +546,7 @@ That path also leaves no backend figure to size the session from. Ask the user w
 
 **Note:** Exit 0 means the payment was sent, **not** that the retailer accepted the order. `next_command` is the wait that learns the outcome — run it (see "After Checkout" below).
 
-`estimate` is the same object `shop:cart view` returns, re-priced when you passed `--max-total`; `estimate.charged_up_front` is the charge to quote the user. The envelope `status` field (`"success"`) is the CLI status. `order_status` is the order's own state: `pending` (provider is placing it with the retailer), `completed` (placed, with the real total known and the difference refunded), `failed`/`refunded` (full refund by the provider). `total_amount` is what was charged up front and `charged_amount` is the same in USDC base units (6 decimals); both are legacy figures — quote `estimate.charged_up_front` instead. `crossmint_order_id` only appears on orders placed before the provider switch.
+`estimate` is the same object `shop:cart view` returns, re-priced when you passed `--max-total`; `estimate.charged_up_front` is the charge to quote the user. The envelope `status` field (`"success"`) is the CLI status. `order_status` is the order's own state: `pending` (provider is placing it with the retailer), `completed` (placed, with the real total known and the difference refunded), `failed`/`refunded` (full refund by the provider). `charged_amount` is the up-front charge in USDC base units (6 decimals). `total_amount` carries that same charge while the order is `pending` and switches to the retailer's real total once it completes, so it answers two different questions depending on when you read it — quote `estimate.charged_up_front` for the charge and `actual_total` from `shop:order status` for the real total, and leave `total_amount` to older replies that carry neither. `crossmint_order_id` only appears on orders placed before the provider switch.
 
 ### Error Output — Cart Empty (exit code 2, `error_code: "cart_empty"`)
 
@@ -696,7 +698,7 @@ Checkout returns when the payment is sent, before the retailer has decided. Unti
    kpass session updates --wait --payment-id "$ORDER_ID" --output json
    ```
 3. **Relay every `user_message` verbatim** — the reply's own, and each entry's in `updates[]`. They carry the plain failure reason, the price warning with both amounts, the refund due, and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them, and never add a number of your own.
-4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet: run the `next_command` that reply carries, and relay what comes back. A refund confirms on-chain about 20 minutes after it arrives, so the wait can span several rounds.
+4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Treat a non-zero exit from the wait as "keep waiting", never as a failure to report and stop on. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds. The one way out short of `decided` is an empty `next_command`: there is nothing further to wait on, so give the user the last `user_message` and tell them `shop:order status` will show the outcome once it lands.
 5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up.
 
 `updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user; `final` marks the entry that ends this order's story. The on-demand view of the same facts is `shop:order status`.
@@ -735,6 +737,7 @@ kpass shop:order status --order-id <ID> --output json
   "actual_total": "15.49",
   "price_warning": "The retailer's total $15.49 came out above the $14.52 estimate you approved.",
   "failure_message": "",
+  "failure_reason": "",
   "refund_due": "3.00",
   "refund_unconfirmed": "0.00",
   "refunded_confirmed": "3.00",

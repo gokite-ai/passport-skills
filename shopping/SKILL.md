@@ -74,7 +74,7 @@ Follow this flow for a full shopping transaction. You may skip steps if the user
 2. **Present results** — Show products in the display card format. Ask which to add.
 3. **Confirm details before adding** — Ask quantity if user didn't specify. Default to 1 only if user says "add this" for a single item.
 4. **Add to cart** — Add the selected item(s). Only `--provider` and `--external-id` are required; the backend fetches product details automatically.
-5. **View cart** — Show the cart with totals. Offer to continue shopping or checkout.
+5. **View cart** — Show the cart, and when the reply carries an `estimate`, say its estimated total and up-front charge. Offer to continue shopping or checkout.
 6. **Check shipping** — View the shipping profile. If incomplete, ask for missing fields. The retailer needs a **first and last name** and a **phone number**; `missing` lists `phone` and `name (first and last name)` when they are absent.
 7. **Update shipping** — Fill in any missing fields the user provides (`--phone` included).
 8. **Cost summary** — Show the Order Summary card: the cart, the shipping info and every money line copied from `estimate`. Ask for **explicit confirmation**.
@@ -149,7 +149,7 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 1. Say it plainly, with `estimate.charged_up_front` as the amount: "Order sent to the retailer; $X was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
 2. Run the checkout reply's `next_command` — `kpass session updates --wait --payment-id <order_id> --output json`, with the order id as the payment id.
 3. Relay every update's `user_message` **verbatim**: placed, or failed with the plain reason; the price warning with both amounts when the real total came out above the estimate; the refund due; and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them.
-4. Keep running the `next_command` the reply carries until `status` is `decided`. `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Treat a non-zero exit from the wait as "keep waiting", never as a failure to report and stop on. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds.
+4. Keep running the `next_command` the reply carries until `status` is `decided`. `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Treat a non-zero exit from the wait as "keep waiting", never as a failure to report and stop on. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds. An empty `next_command` is the one way out short of `decided`: nothing is left to wait on, so relay the last `user_message` and say `shop:order status` will show the outcome once it lands.
 5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up. (A checkout that *errored* with `shop_checkout_in_flight` is a different case, recovered through the error matrix in `@references/commands.md`.)
 
 **A refund is only as done as kpass says.** Relay `Refund due … (not yet confirmed)` as not yet confirmed. Call a refund confirmed when kpass shows it confirmed, with its hash — never earlier, and never because the amount is obvious.
@@ -197,6 +197,7 @@ Read this when you need to model what a full shopping conversation looks like.
 | 6 | Allowance can't pay checkouts | `error_code: "allowance_not_for_checkout"` | The current session is the account allowance, which never pays shopping checkouts. Nothing was sent. Put the CLI's `user_message` in your reply, then create a separate session with **`request-session`** (`--separate`, after the preview and the user's yes). |
 | 6 | Checkout session used up | `error_code: "session_total_exceeded"`, `"separate_session_used_up"` | Stop and tell the user; a new checkout session needs their yes (request-session, `--separate`, preview first). The allowance never pays checkouts. |
 | 6 | Session policy / payment violation | `error_code: "session_rule_exceeded"`, `"session_asset_forbidden"`, `"session_endpoint_forbidden"`, `"insufficient_balance"`, `"payment_cap_exceeded"`, `"merchant_not_allowed"` | Do NOT re-authenticate. Check `error_code` and `hint` for the specific violation. For session policy errors, create a new session with corrected parameters using the **`request-session`** skill. For `insufficient_balance`, fund the wallet. For `payment_cap_exceeded`, reduce the order size. |
+| 7 | Waiting on the retailer's answer | `status: "still_held"`, `error_code: "payment_result_pending"` — only from `kpass session updates --wait` | **Not a failure.** The retailer has not decided yet. Relay the reply's `user_message`, run its `next_command` again, and never retry `shop:checkout`. See "After Checkout" above. |
 
 **Error envelope fields:** Error responses include `error` (raw backend message), `error_code` (machine-readable classification — prefer this for programmatic matching), and `hint` (recovery guidance).
 
@@ -221,7 +222,7 @@ Read this when you need to model what a full shopping conversation looks like.
 - The provider's payment challenge could not be settled from this wallet, or it refused the signed payment. No money moved. Retry once after a minute; if it persists, report it — do not change the cart.
 
 **`error_code: "shop_checkout_in_flight"` (exit code 1):**
-- The payment was sent but the provider's answer was lost. The order may or may not exist. Run `shop:order list` first; if no new order shows, retry the same checkout — the retry re-presents the same idempotency key and recovers the order instead of charging twice.
+- The payment was sent but the provider's answer was lost. The order may or may not exist. Run `shop:order list` first. If no order for this cart shows, retry the same checkout — the retry re-presents the same idempotency key and recovers the order instead of charging twice. If one does show, in any state, do not retry: wait on it with `kpass session updates --wait --payment-id <order_id> --output json`, which is how the user still gets told the outcome.
 
 **`error_code: "checkout_not_confirmed"` (exit code 2):**
 - You forgot `--confirmed`. Always pass this flag — but only after the user explicitly confirmed.
