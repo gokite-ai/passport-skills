@@ -227,7 +227,7 @@ kpass shop:cart view --output json
 - `below_estimate` — true when the charge is below `estimated_total`, so the order will likely fail and be refunded. The Order Summary card adds a warning line for it (see the `shop:checkout` Pre-Checkout Checklist).
 - `note` — text to show under the card, as written, when it is set.
 
-**No `estimate` in the reply** means an older backend: show "Estimate unavailable" with the items subtotal, and no tax, shipping or total line. Never invent a tax or shipping number.
+**No `estimate` in the reply** means an older backend: show "Estimate unavailable" with the items subtotal, and no tax, shipping or total line. Add the subtotal up yourself as each item's price × **quantity**, parsed from the `$X.XX` strings, and show `see cart` if any price will not parse. Never invent a tax or shipping number.
 
 ### What to Do After This Command
 
@@ -440,7 +440,7 @@ The CLI automatically resolves the session ID from the agent config (`current_se
 |----------|------|----------|--------|------------|
 | Confirmed | `--confirmed` | Yes | User must explicitly say "confirm", "buy now", "place order" | Must be present |
 | Session ID | `--session-id` | No | Auto-resolved from agent config. Only pass to override. | Must be an active session with sufficient budget |
-| Max total | `--max-total` | No | Only when the user names a ceiling ("don't spend more than $20") | USD amount at or above the cart subtotal, e.g. `20.00`. The user's ceiling on the **whole charge**, the $1 provider fee included. The reply carries a re-priced `estimate` — show that, never the number you passed. |
+| Max total | `--max-total` | No | Only when the user names a ceiling ("don't spend more than $20") | USD amount at least the items subtotal **plus the $1 provider fee**, e.g. `25.99` on a $24.99 cart. The user's ceiling on the **whole charge**, that fee included. Below that the backend refuses it with `shop_max_total_invalid` and charges nothing. The reply carries a re-priced `estimate` — show that, never the number you passed. |
 | Output format | `--output json` | Yes | Always pass | Literal value `json` |
 
 ### Pre-Checkout Checklist
@@ -495,13 +495,13 @@ Before calling checkout, you MUST do ALL of the following in order:
 Warning: your limit ${estimate.charged_up_front} is below the estimated total ${estimate.estimated_total}; the order will likely fail and be refunded.
 ```
 
-No field carries that sentence — you fill it. "your limit" holds when `ceiling_applied` is true; when it is false the shortfall is the provider's own cap, so say "the cap" rather than "your limit" and leave the rest of the line alone.
+No field carries that sentence — you fill it, and you print it exactly as written. `below_estimate` is only ever true when the user set the ceiling, so "your limit" is always right; never re-word the line.
 
 **When `estimate.note` is set**, print it under the card as written. If it already carries the same warning as the line above, print the warning once.
 
 **When the user named a ceiling** (`--max-total`), the card still shows the cart view's own numbers: `shop:cart view` takes no ceiling argument, so it cannot know about one. Say the ceiling in the same breath as the charge line — "and I'll cap the charge at $20.00, as you asked" — and treat checkout's reply as the figure that counts. That reply carries a re-priced `estimate` with `ceiling_applied: true`: show its `charged_up_front` with the receipt, and when it differs from the number the user approved, give both. Its `below_estimate` is true when the ceiling sits under the estimated total, so relay the warning line there too, before you start the wait.
 
-**When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` added up from the cart's own item lines, print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax, a total or a charge.
+**When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` as the sum of each item's price × **quantity**, parsed from the `$X.XX` strings, and `see cart` instead of a number if any price will not parse. Print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax, a total or a charge.
 
 That path also leaves no backend figure to size the session from. Ask the user what ceiling they want, pass it as `--max-total`, and size the session from that. On the receipt, `total_amount` is the only charge figure such a reply carries: quote it, and say the breakdown was unavailable.
 
@@ -642,7 +642,7 @@ Recovery: One order holds at most 10 distinct items from a single store. Remove 
 
 ### Error Output — Invalid Max Total (exit code 2, `error_code: "shop_max_total_invalid"`)
 
-Recovery: `--max-total` must be a USD amount at or above the cart subtotal. Raise it or omit it.
+Recovery: nothing was charged. `--max-total` must be a USD amount of at least the items subtotal **plus the $1 provider fee** — a ceiling that cannot cover the items is refused. Relay the error message, then ask the user for a limit of at least subtotal + $1.00, or to drop the limit. Do not re-send the same number, and do not raise it only to the subtotal: that is still too low.
 
 ### Error Output — Provider Payment Not Settleable (exit code 1, HTTP 502, `error_code: "shop_provider_quote_mismatch"` / `"shop_provider_no_settleable_rail"` / `"shop_provider_payment_rejected"`)
 
@@ -686,6 +686,7 @@ Track with: kpass shop:order status --order-id {order_id} --output json
 | `{chain}` | From JSON field `chain` |
 | `{tx_hash}` | From JSON field `destination_tx_hash` (or `tx_hash` when present) |
 | `{order_status}` | From JSON field `order_status` |
+| `{total_amount}` | Fallback only, when the reply carries no `estimate`: it is then the one charge figure such a reply has. Quote it and say the breakdown was unavailable. Never use it when `estimate` is present. |
 
 ### After Checkout — Wait for the Retailer's Answer
 
@@ -697,11 +698,11 @@ Checkout returns when the payment is sent, before the retailer has decided. Unti
    ORDER_ID='<order_id from the checkout reply, single-quoted, unmodified>'
    kpass session updates --wait --payment-id "$ORDER_ID" --output json
    ```
-3. **Relay every `user_message` verbatim** — the reply's own, and each entry's in `updates[]`. They carry the plain failure reason, the price warning with both amounts, the refund due, and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them, and never add a number of your own.
-4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Treat a non-zero exit from the wait as "keep waiting", never as a failure to report and stop on. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds. The one way out short of `decided` is an empty `next_command`: there is nothing further to wait on, so give the user the last `user_message` and tell them `shop:order status` will show the outcome once it lands.
+3. **Relay every `updates[]` entry's `user_message` verbatim** — they carry the plain failure reason, the price warning with both amounts, the refund due, and each confirmed refund with its amount and full tx hash. The reply's own top-level `user_message` repeats the latest entry, so do not print it twice. Do not summarise, re-word or round them, and never add a number of your own.
+4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Exit 7 with `payment_result_pending` means keep waiting, never a failure to report and stop on. On any *other* non-zero exit (a bad order id, for example), stop the wait: relay what the reply carries, tell the user `shop:order status --order-id <id>` is the fallback view, and still never retry `shop:checkout`. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds. The one way out short of `decided` is an empty `next_command`: there is nothing further to wait on, so give the user the last `user_message` and tell them `shop:order status` will show the outcome once it lands.
 5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up.
 
-`updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user; `final` marks the entry that ends this order's story. The on-demand view of the same facts is `shop:order status`.
+`updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user; `final` marks the entry that ends this order's story. **`final` is not your exit condition.** Keep running `next_command` until `status` is `decided`, even after a `final` entry arrives — a failed order's refund is still confirming when its `final` entry lands. The on-demand view of the same facts is `shop:order status`.
 
 ---
 
@@ -791,7 +792,7 @@ Check the order ID is correct.
 Card rules, in order:
 
 - Leave out `🧾 Real total` until `actual_total` is set, and `↩️  Refund` when no refund is due or confirmed.
-- While `refund_unconfirmed` is above zero, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. More than one confirmed entry gets one line each.
+- While `refund_unconfirmed` is above zero, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. `refunded_confirmed` is the **total** across every confirmed entry, so print it once: with exactly one confirmed entry use the form above, and with more than one print `↩️ Refund: ${refunded_confirmed} confirmed` on its own line and list each confirmed entry's full `tx_hash` beneath it, with no per-line amount. Never repeat the total against each hash, and never divide `refunds[].amount` — it is in base units.
 - When `price_warning` is set, add it under the card as written, with both amounts.
 - When `failure_message` is set, add it under the card as written.
 

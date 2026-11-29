@@ -255,7 +255,7 @@ kpass shop:cart view --output json
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Items come to $32.82. The cart view's `estimate` says the estimated total is $36.53 and $40.38 is charged up front, with what you don't owe coming back to your wallet. Ready to checkout, or want to keep shopping?
+The cart view's `estimate` puts the items at $32.82, the estimated total at $36.53 and $40.38 charged up front, with what you don't owe coming back to your wallet. Ready to checkout, or want to keep shopping?
 ```
 
 ---
@@ -382,4 +382,4 @@ kpass shop:checkout --confirmed --max-total 20.00 --output json
 
 Then the wait, as above.
 
-**Had the user said $17 instead,** checkout's `estimate` would carry `"charged_up_front": "17.00"` with `"below_estimate": true`, because $17.00 sits under the $17.77 estimated total. The agent relays kpass's line before waiting: "Warning: your limit $17.00 is below the estimated total $17.77; the order will likely fail and be refunded."
+**Had the user said $17 instead,** checkout's `estimate` would carry `"charged_up_front": "17.00"` with `"below_estimate": true`, because $17.00 sits under the $17.77 estimated total. No JSON field carries the sentence, so the agent writes it out itself, exactly as worded, before waiting: "Warning: your limit $17.00 is below the estimated total $17.77; the order will likely fail and be refunded."
