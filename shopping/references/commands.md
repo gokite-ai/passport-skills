@@ -766,7 +766,7 @@ kpass shop:order status --order-id <ID> --output json
 - `price_warning` is set when the real total came out above the estimate the user approved. Tell the user both amounts exactly as it states them.
 - `failure_message` is the plain reason the order failed. Give it as written; do not translate the provider code (`max_price_exceeded`, `out_of_stock`) yourself.
 - `refund_due` is the whole amount the provider owes back, confirmed or not. `refund_unconfirmed` is the part still confirming, and `refunded_confirmed` the part already confirmed on-chain. While anything is unconfirmed, relay it as `Refund due: $X (not yet confirmed)` and say so in those words.
-- `refunded_confirmed` is the only money the user actually has back. `refunds[]` entries carry `{amount, tx_hash, state}`, `state` being `confirmed` or `confirming`. Report only the `confirmed` entries as refunds, each with its full hash; a `confirming` entry is still on its way. `amount` is in USDC base units (6 decimals), so prefer kpass's text lines (`Refund: $X USDC, confirmed, tx 0x…`, `Nothing kept: $X came back.`) over doing the division.
+- `refunded_confirmed` is the only money the user actually has back. `refunds[]` entries carry `{amount, tx_hash, block, state, link_source, chain_id}`, `state` being `confirmed` or `confirming`. Report only the `confirmed` entries as refunds, each with its full hash; a `confirming` entry is still on its way. `amount` is in USDC base units (6 decimals), so prefer kpass's own text lines (`Refund confirmed: $X USDC is back in your wallet on base (tx 0x…).` from the session updates, `Nothing kept: $X came back.` from this command) over doing the division.
 - Never call a refund done, complete or back in the wallet before kpass shows it confirmed. A confirmation takes about 20 minutes on Base after the refund arrives. `refund_details.status: "completed"` is the legacy field and says the provider issued the refund, **not** that it is confirmed on-chain — read `refunded_confirmed` for that.
 
 **Note:** This endpoint does NOT include delivery status. For delivery tracking, use `shop:order delivery`.
@@ -786,9 +786,9 @@ Check the order ID is correct.
   📋 Order:      {order_id}
   📋 Status:     {order_status}
   💳 Payment:    {payment_status}
-  💰 Charged:    ${charged}
-  🧾 Real total: ${actual_total}
-  ↩️  Refund:     ${refunded_confirmed} confirmed, tx {tx_hash of the confirmed refunds[] entry}
+  💰 Charged:    {charged}
+  🧾 Real total: {actual_total}
+  ↩️  Refund:     {refunded_confirmed} confirmed, tx {tx_hash of the confirmed refunds[] entry}
   🔗 Tx Hash:    {tx_hash}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
@@ -796,7 +796,8 @@ Check the order ID is correct.
 Card rules, in order:
 
 - Leave out `🧾 Real total` until `actual_total` is set, and `↩️  Refund` when no refund is due or confirmed.
-- While `refund_unconfirmed` is above zero, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. `refunded_confirmed` is the **total** across every confirmed entry, so print it once: with exactly one confirmed entry use the form above, and with more than one print `↩️ Refund: ${refunded_confirmed} confirmed` on its own line and list each confirmed entry's full `tx_hash` beneath it, with no per-line amount. Never repeat the total against each hash, and never divide `refunds[].amount` — it is in base units.
+- Every amount on this card comes from a field that already carries its `$`, so the template has no `$` of its own. Writing one gives `$$22.29`.
+- While `refund_unconfirmed` is above zero, the refund line reads `Refund due: {refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. `refunded_confirmed` is the **total** across every confirmed entry, so print it once: with exactly one confirmed entry use the form above, and with more than one print `↩️ Refund: {refunded_confirmed} confirmed` on its own line and list each confirmed entry's full `tx_hash` beneath it, with no per-line amount. Never repeat the total against each hash, and never divide `refunds[].amount` — it is in base units.
 - When `price_warning` is set, add it under the card as written, with both amounts.
 - When `failure_message` is set, add it under the card as written.
 

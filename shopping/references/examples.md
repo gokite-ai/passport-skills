@@ -144,7 +144,7 @@ kpass shop:shipping update --name "Jane Doe" --email "jane@example.com" --line1 
 `estimate.charged_up_front` from the cart view is $22.98, so that is the session's budget source — no arithmetic of the agent's own. Agent needs a spending session, so it uses the **`request-session`** skill. Example delegation:
 
 ```json
-{"task":{"summary":"Shopping checkout — estimated total $17.98, charged up front $22.98"},"payment_policy":{"max_amount_per_tx":"25","max_total_amount":"25","ttl_seconds":3600}}
+{"task":{"summary":"Shopping checkout — estimated total $17.98, charged up front $22.98"},"payment_policy":{"max_amount_per_tx":"22.98","max_total_amount":"22.98","ttl_seconds":3600}}
 ```
 
 The `form-session-delegation` skill (Path B) derives the parameters (per-tx limit, total budget, TTL) from `estimate.charged_up_front`. Create it with `kpass session create --delegation "$DELEGATION_JSON" --separate --output json` (the account allowance never pays checkouts), put the reply's `user_message` (link and limits) in your reply, then wait. The user approves the session via passkey.
@@ -192,7 +192,7 @@ The retailer placed the order. Total paid: $17.80 (incl. $1.00 fee). $5.18 of th
 Refund confirmed: $5.18 USDC is back in your wallet on base (tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512). Nothing more is due on this order.
 ```
 
-The refund confirmed about 20 minutes after it arrived. Until that second reply the agent said "not yet confirmed" and never called the money returned.
+The refund confirmed about 20 minutes after it arrived. Until that second reply the agent relayed only what the first one said, that the money "is reported when confirmed on-chain", and never called it returned.
 
 ---
 
