@@ -45,7 +45,7 @@ Search for products, manage a shopping cart, collect shipping information, and p
 
 1. **User authenticated** — The user MUST be logged in. If not (exit code 3), use the **`authenticate-user`** skill first.
 2. **Agent registered** — The agent MUST be registered. If not (exit code 3 with "Agent not registered"), run `kpass agent:register --type <agent-type> --output json` (substitute your agent's identity: `claude`, `cursor`, `codex`, `cline`, etc.).
-3. **Active spending session** — Required ONLY for `shop:checkout`. All other commands (search, cart, shipping) do NOT require a session. Before checkout, create one with the **`request-session`** skill (budget sized from `estimate.charged_up_front` on `shop:cart view`, see Path B in **`form-session-delegation`**; a session sized to the bare subtotal fails with `session_rule_exceeded`; always `kpass session create --delegation ... --separate`, because the account allowance never pays shopping checkouts), or bind an existing one with the **`attach-session`** skill. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`shop:cart view` → `payment.currency`), with sufficient remaining budget can be reused; a session locked to a different asset fails checkout with `session_asset_forbidden` and needs a fresh session instead. You do not need to mark the session as shopping-specific. See the `shop:checkout` entry in `@references/commands.md` for the Pre-Checkout Checklist.
+3. **Active spending session** — Required ONLY for `shop:checkout`. All other commands (search, cart, shipping) do NOT require a session. Before checkout, create one with the **`request-session`** skill (budget sized from `estimate.charged_up_front` on `shop:cart view`, fed to Path B in **`form-session-delegation`** — use that number as the charge and ignore any cap formula Path B still names, because the backend no longer uses one; a session sized to the bare subtotal fails with `session_rule_exceeded`; always `kpass session create --delegation ... --separate`, because the account allowance never pays shopping checkouts), or bind an existing one with the **`attach-session`** skill. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`shop:cart view` → `payment.currency`), with sufficient remaining budget can be reused; a session locked to a different asset fails checkout with `session_asset_forbidden` and needs a fresh session instead. You do not need to mark the session as shopping-specific. See the `shop:checkout` entry in `@references/commands.md` for the Pre-Checkout Checklist.
 
 ## Defaults (Do Not Ask the User Unless They Specify Otherwise)
 
@@ -121,7 +121,7 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 
 - After adding an item: "Added to cart! Would you like to keep shopping, or proceed to checkout?"
 - After viewing an empty cart: "Your cart is empty. What would you like to shop for?"
-- After a successful order: "Your order is placed! You can check the status anytime by asking me."
+- After checkout returns: "Order sent to the retailer; $X was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed." Then wait, as "After Checkout" requires. Do not say the order is placed until an update says so.
 - If shipping is already complete when they go to checkout: Skip asking for shipping details — just show the summary.
 
 ### Handle Ambiguity
@@ -136,7 +136,7 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 - Never add items without the user knowing which product.
 - Never checkout without explicit confirmation.
 - Never guess an external ID — always use IDs from search results.
-- Never compute a cap, a charge, a tax or a total. Every money number comes from `estimate` or from a kpass update, copied as it stands.
+- Never compute a cap, a charge, a tax or a total. Every money number comes from `estimate` or from a kpass update, copied as it stands. Adding up the cart's own item lines is the single exception, and only when the backend sends no `estimate` at all.
 - Never call a refund confirmed, done or back in the wallet before kpass shows it confirmed.
 - Never retry a checkout while waiting on its updates — the payment is already sent.
 - Never silently fail — if a command errors, explain what went wrong and how to fix it.
@@ -149,7 +149,7 @@ You are not just a CLI wrapper. You are guiding the user through a shopping expe
 1. Say it plainly, with `estimate.charged_up_front` as the amount: "Order sent to the retailer; $X was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
 2. Run the checkout reply's `next_command` — `kpass session updates --wait --payment-id <order_id> --output json`, with the order id as the payment id.
 3. Relay every update's `user_message` **verbatim**: placed, or failed with the plain reason; the price warning with both amounts when the real total came out above the estimate; the refund due; and each confirmed refund with its amount and full tx hash. Do not summarise, re-word or round them.
-4. Keep running the `next_command` the reply carries until `status` is `decided`. `still_held` means the retailer has not decided yet. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds.
+4. Keep running the `next_command` the reply carries until `status` is `decided`. `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Treat a non-zero exit from the wait as "keep waiting", never as a failure to report and stop on. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds.
 5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up. (A checkout that *errored* with `shop_checkout_in_flight` is a different case, recovered through the error matrix in `@references/commands.md`.)
 
 **A refund is only as done as kpass says.** Relay `Refund due … (not yet confirmed)` as not yet confirmed. Call a refund confirmed when kpass shows it confirmed, with its hash — never earlier, and never because the amount is obvious.

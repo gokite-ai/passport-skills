@@ -450,7 +450,7 @@ Before calling checkout, you MUST do ALL of the following in order:
 1. **Cart is not empty** — run `shop:cart view`. Its `estimate` object holds every money number the confirmation card shows. Copy them; never compute a cap, a charge or a total yourself. One order holds at most 10 distinct items from one store.
 2. **Shipping is complete** — run `shop:shipping view` and check `complete: true` (phone and a first+last name are required).
 3. **Show confirmation dialog** — display the order summary card below and ask for explicit confirmation. Do NOT proceed without a "yes".
-4. **Active spending session** — if none exists, use the **`request-session`** skill with `--separate` (the account allowance never pays checkouts; `estimate.charged_up_front` is the budget source — the `form-session-delegation` skill's Path B derives the session parameters from it, no 402 preflight needed), or bind an existing one with the **`attach-session`** skill. A session whose per-tx limit is below `estimate.charged_up_front` fails with `session_rule_exceeded`. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`payment.currency` from `shop:cart view`), with sufficient remaining budget can be reused; a session locked to a different asset fails with `session_asset_forbidden` and needs a fresh session. Tell the user the estimated total so they know what they're approving.
+4. **Active spending session** — if none exists, use the **`request-session`** skill with `--separate` (the account allowance never pays checkouts; `estimate.charged_up_front` is the budget source, and the `form-session-delegation` skill's Path B turns it into the session's limits, no 402 preflight needed — feed Path B that number and ignore any cap formula it still names, because the backend no longer uses one), or bind an existing one with the **`attach-session`** skill. A session whose per-tx limit is below `estimate.charged_up_front` fails with `session_rule_exceeded`. Sessions are protocol-agnostic and settlement-token-agnostic — there is no `assets` allowlist field — but a session locks to the first asset it settles in: an **unlocked** session, or one already **locked to the checkout's settlement asset** (`payment.currency` from `shop:cart view`), with sufficient remaining budget can be reused; a session locked to a different asset fails with `session_asset_forbidden` and needs a fresh session.
 
 **MANDATORY — You MUST show this confirmation card before calling checkout. No exceptions:**
 
@@ -495,9 +495,13 @@ Before calling checkout, you MUST do ALL of the following in order:
 Warning: your limit ${estimate.charged_up_front} is below the estimated total ${estimate.estimated_total}; the order will likely fail and be refunded.
 ```
 
-**When `estimate.note` is set**, print it under the card as written.
+**When `estimate.note` is set**, print it under the card as written. If it already carries the same warning as the line above, print the warning once.
 
-**When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` summed from the cart items, print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax or shipping number.
+**When the user named a ceiling** (`--max-total`), the card still shows the cart view's own numbers: `shop:cart view` takes no ceiling argument, so it cannot know about one. Say the ceiling in the same breath as the charge line — "and I'll cap the charge at $20.00, as you asked" — and treat checkout's reply as the figure that counts. That reply carries a re-priced `estimate` with `ceiling_applied: true`: show its `charged_up_front` with the receipt, and when it differs from the number the user approved, give both. Its `below_estimate` is true when the ceiling sits under the estimated total, so relay the warning line there too, before you start the wait.
+
+**When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` added up from the cart's own item lines, print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax, a total or a charge.
+
+That path also leaves no backend figure to size the session from. Ask the user what ceiling they want, pass it as `--max-total`, and size the session from that. On the receipt, `total_amount` is the only charge figure such a reply carries: quote it, and say the breakdown was unavailable.
 
 **Only after the user responds with "yes", "confirm", "place order", or equivalent, proceed to create a session (if needed) and call `shop:checkout`.**
 
@@ -647,11 +651,11 @@ Recovery: No money moved. Retry once after a minute. If it persists, tell the us
 ```json
 {"_version": "1", "status": "error", "error": "checkout outcome unknown; check order list before retrying: ...", "error_code": "shop_checkout_in_flight", "hint": "", "next_command": "kpass shop:order list --output json"}
 ```
-Recovery: The payment was sent but the provider's answer was lost. Run `shop:order list`. If the latest order is `failed` with no `provider_order_id`, retry the same checkout: it re-presents the same idempotency key, so a placed order is recovered instead of charged twice.
+Recovery: The payment was sent but the provider's answer was lost. Run `shop:order list`. If the latest order is `failed` with no `provider_order_id`, retry the same checkout: it re-presents the same idempotency key, so an order the provider did record is recovered instead of charged twice. If the list shows an order for this cart, do **not** retry — wait on it instead (`kpass session updates --wait --payment-id <order_id> --output json`), because `pending` means sent and undecided, not absent.
 
 ### Error Output — Payment Provider Timeout (exit code 1)
 
-The CLI has a 5-minute timeout for checkout. If it still times out, the payment may have been sent but the provider's answer was not received in time. Check `shop:order list` to see if the order was recorded, and `kpass activity` to see the payment attempt status. Retrying the same cart is safe (same idempotency key) once you have confirmed there is no placed order.
+The CLI has a 5-minute timeout for checkout. If it still times out, the payment may have been sent but the provider's answer was not received in time. Check `shop:order list` to see if the order was recorded, and `kpass activity` to see the payment attempt status. Retrying the same cart is safe (same idempotency key) only once the list shows no order for it at all; an order in any state, `pending` included, means wait on it rather than retry.
 
 ### What to Do After This Command
 
@@ -753,9 +757,9 @@ kpass shop:order status --order-id <ID> --output json
 - `charged` is what was charged up front; `actual_total` is the retailer's real total, once known. Leave the real total out of the card until it is set.
 - `price_warning` is set when the real total came out above the estimate the user approved. Tell the user both amounts exactly as it states them.
 - `failure_message` is the plain reason the order failed. Give it as written; do not translate the provider code (`max_price_exceeded`, `out_of_stock`) yourself.
-- `refund_due` is owed but not yet confirmed on-chain. Relay it as `Refund due: $X (not yet confirmed)` and say it is not yet confirmed. `refund_unconfirmed` is the part still confirming.
-- `refunded_confirmed` is the part confirmed on-chain, and the only money the user actually has back. `refunds[]` entries carry `{amount, tx_hash, state}`, `state` being `confirmed` or `confirming`. `amount` is in USDC base units (6 decimals), so prefer kpass's text lines (`Refund: $X USDC, confirmed, tx 0x…`, `Nothing kept: $X came back.`) over doing the division.
-- Never call a refund done, complete or back in the wallet before kpass shows it confirmed. A confirmation takes about 20 minutes on Base after the refund arrives.
+- `refund_due` is the whole amount the provider owes back, confirmed or not. `refund_unconfirmed` is the part still confirming, and `refunded_confirmed` the part already confirmed on-chain. While anything is unconfirmed, relay it as `Refund due: $X (not yet confirmed)` and say so in those words.
+- `refunded_confirmed` is the only money the user actually has back. `refunds[]` entries carry `{amount, tx_hash, state}`, `state` being `confirmed` or `confirming`. Report only the `confirmed` entries as refunds, each with its full hash; a `confirming` entry is still on its way. `amount` is in USDC base units (6 decimals), so prefer kpass's text lines (`Refund: $X USDC, confirmed, tx 0x…`, `Nothing kept: $X came back.`) over doing the division.
+- Never call a refund done, complete or back in the wallet before kpass shows it confirmed. A confirmation takes about 20 minutes on Base after the refund arrives. `refund_details.status: "completed"` is the legacy field and says the provider issued the refund, **not** that it is confirmed on-chain — read `refunded_confirmed` for that.
 
 **Note:** This endpoint does NOT include delivery status. For delivery tracking, use `shop:order delivery`.
 
@@ -776,7 +780,7 @@ Check the order ID is correct.
   💳 Payment:    {payment_status}
   💰 Charged:    ${charged}
   🧾 Real total: ${actual_total}
-  ↩️  Refund:     ${refunded_confirmed} confirmed, tx {refunds[0].tx_hash}
+  ↩️  Refund:     ${refunded_confirmed} confirmed, tx {tx_hash of the confirmed refunds[] entry}
   🔗 Tx Hash:    {tx_hash}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
@@ -784,7 +788,7 @@ Check the order ID is correct.
 Card rules, in order:
 
 - Leave out `🧾 Real total` until `actual_total` is set, and `↩️  Refund` when no refund is due or confirmed.
-- While a refund is outstanding, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only a confirmed refund gets the amount-and-tx form shown above, with the **full** hash, never a truncated one.
+- While `refund_unconfirmed` is above zero, the refund line reads `Refund due: ${refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. More than one confirmed entry gets one line each.
 - When `price_warning` is set, add it under the card as written, with both amounts.
 - When `failure_message` is set, add it under the card as written.
 

@@ -160,13 +160,13 @@ The checkout automatically uses the current session and deducts `estimate.charge
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📨 Order Sent to the Retailer
 
-📦 Order ID:          ord_abc123
+📦 Order ID:          ord_9k4m2x
 🧾 Provider Order:    550e8400-e29b-41d4-a716-446655440000
 🔒 Charged up front:  $15.99 USDC on base  (what you don't owe comes back to your wallet)
 🔗 Tx Hash:           0xdeadbeef...
 📋 Status:            pending
 
-Track with: kpass shop:order status --order-id ord_abc123 --output json
+Track with: kpass shop:order status --order-id ord_9k4m2x --output json
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Order sent to the retailer; $15.99 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed.
@@ -177,7 +177,7 @@ Order sent to the retailer; $15.99 was charged up front. I'll tell you when it's
 **Step 6b: Wait for the retailer's answer.** The checkout reply's `next_command` is the wait, so the agent runs it instead of stopping at the receipt:
 
 ```bash
-ORDER_ID='ord_abc123'
+ORDER_ID='ord_9k4m2x'
 kpass session updates --wait --payment-id "$ORDER_ID" --output json
 ```
 
@@ -199,7 +199,7 @@ The refund confirmed about 20 minutes after it arrived. Until that second reply 
 **Step 7: Order tracking.** User asks "what's the status of my order?" later.
 
 ```bash
-kpass shop:order status --order-id ord_abc123 --output json
+kpass shop:order status --order-id ord_9k4m2x --output json
 ```
 
 **Agent says:**
@@ -207,7 +207,7 @@ kpass shop:order status --order-id ord_abc123 --output json
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 📦 Order Status
 
-  📋 Order:      ord_abc123
+  📋 Order:      ord_9k4m2x
   📋 Status:     completed
   💳 Payment:    settled
   💰 Charged:    $15.99
@@ -217,7 +217,7 @@ kpass shop:order status --order-id ord_abc123 --output json
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
 
-If the user asks about delivery: `kpass shop:order delivery --order-id ord_abc123 --output json`
+If the user asks about delivery: `kpass shop:order delivery --order-id ord_9k4m2x --output json`
 
 ---
 
