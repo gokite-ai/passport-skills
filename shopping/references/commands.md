@@ -499,11 +499,11 @@ No field carries that sentence — you fill it, and you print it exactly as writ
 
 **When `estimate.note` is set**, print it under the card as written. If it already carries the same warning as the line above, print the warning once.
 
-**When the user named a ceiling** (`--max-total`), the card still shows the cart view's own numbers: `shop:cart view` takes no ceiling argument, so it cannot know about one. Say the ceiling in the same breath as the charge line — "and I'll cap the charge at $20.00, as you asked" — and treat checkout's reply as the figure that counts. That reply carries a re-priced `estimate` with `ceiling_applied: true`: show its `charged_up_front` with the receipt, and when it differs from the number the user approved, give both. Its `below_estimate` is true when the ceiling sits under the estimated total, so relay the warning line there too, before you start the wait.
+**When the user named a ceiling** (`--max-total`), the card still shows the cart view's own numbers: `shop:cart view` takes no ceiling argument, so it cannot know about one. Say the ceiling in the same breath as the charge line — "and I'll cap the charge at $20.00, as you asked" — and treat checkout's reply as the figure that counts. That reply carries a re-priced `estimate`: show its `charged_up_front` with the receipt, and when it differs from the number the user approved, give both. `ceiling_applied` is true only when the ceiling actually lowered the charge, which is when the ceiling minus the $1 fee sits under the default cap. A ceiling above that changes nothing and comes back false, charging the default: a $60 limit on a $24.99 cart still charges $41.17. Its `below_estimate` is true when the ceiling sits under the estimated total, so relay the warning line there too, before you start the wait.
 
 **When the reply carries no `estimate`** (an older backend), keep the cart, shipping and payment blocks, show `💰 Items:` as the sum of each item's price × **quantity**, parsed from the `$X.XX` strings, and `see cart` instead of a number if any price will not parse. Print `Estimate unavailable` in place of the tax, shipping, total and charge lines, and tell the user the charge is not known up front. Never invent a tax, a total or a charge.
 
-That path also leaves no backend figure to size the session from. Ask the user what ceiling they want, pass it as `--max-total`, and size the session from that. On the receipt, `total_amount` is the only charge figure such a reply carries: quote it, and say the breakdown was unavailable.
+That path also leaves no backend figure to size the session from. Ask the user what ceiling they want, pass it as `--max-total`, and size the session from that. On the receipt, `total_amount` is the only charge figure such a reply carries: quote it as it stands, `$` included, without adding one, and say the breakdown was unavailable.
 
 **Only after the user responds with "yes", "confirm", "place order", or equivalent, proceed to create a session (if needed) and call `shop:checkout`.**
 
@@ -653,7 +653,7 @@ Recovery: No money moved. Retry once after a minute. If it persists, tell the us
 ```json
 {"_version": "1", "status": "error", "error": "checkout outcome unknown; check order list before retrying: ...", "error_code": "shop_checkout_in_flight", "hint": "", "next_command": "kpass shop:order list --output json"}
 ```
-Recovery: The payment was sent but the provider's answer was lost. Run `shop:order list`. If the latest order is `failed` with no `provider_order_id`, retry the same checkout: it re-presents the same idempotency key, so an order the provider did record is recovered instead of charged twice. If the list shows an order for this cart, do **not** retry — wait on it instead (`kpass session updates --wait --payment-id <order_id> --output json`), because `pending` means sent and undecided, not absent.
+Recovery: The payment was sent but the provider's answer was lost. Run `shop:order list`. Retry only if it shows **no** order for this cart, and then re-run the exact same `kpass shop:checkout --confirmed` (same session, same cart, same `--max-total` or none) so it re-presents the same idempotency key and recovers instead of charging twice. Change the cart, a price or the ceiling and the key changes with them, which is a second order and a second charge. If any order for this cart shows, in **any** state, do not retry: wait on it with `kpass session updates --wait --payment-id <order_id> --output json`. A `failed` order with no `provider_order_id` is still an order in the list, and `pending` means sent and undecided, not absent.
 
 ### Error Output — Payment Provider Timeout (exit code 1)
 
@@ -670,6 +670,7 @@ The CLI has a 5-minute timeout for checkout. If it still times out, the payment 
 📦 Order ID:          {order_id}
 🧾 Provider Order:    {provider_order_id}
 🔒 Charged up front:  ${estimate.charged_up_front} {currency} on {chain}  (what you don't owe comes back to your wallet)
+                      (no `estimate`? print {total_amount} here with no `$` of your own)
 🔗 Tx Hash:           {tx_hash}
 📋 Status:            {order_status}
 
@@ -686,7 +687,7 @@ Track with: kpass shop:order status --order-id {order_id} --output json
 | `{chain}` | From JSON field `chain` |
 | `{tx_hash}` | From JSON field `destination_tx_hash` (or `tx_hash` when present) |
 | `{order_status}` | From JSON field `order_status` |
-| `{total_amount}` | Fallback only, when the reply carries no `estimate`: it is then the one charge figure such a reply has. Quote it and say the breakdown was unavailable. Never use it when `estimate` is present. |
+| `{total_amount}` | Fallback only, when the reply carries no `estimate`: it is then the one charge figure such a reply has. Quote it and say the breakdown was unavailable. It arrives with its own `$`, unlike `estimate.*`, so print it bare and drop the template's `$` on that line, or the card reads `$$25.73`. Never use it when `estimate` is present. |
 
 ### After Checkout — Wait for the Retailer's Answer
 
@@ -702,7 +703,9 @@ Checkout returns when the payment is sent, before the retailer has decided. Unti
 4. **Keep waiting until `status` is `decided`.** `still_held` means the retailer has not decided yet, and **it is not an error**: that reply exits non-zero (7, `payment_result_pending`) and still carries a `user_message` to relay and a `next_command` to run. Exit 7 with `payment_result_pending` means keep waiting, never a failure to report and stop on. On any *other* non-zero exit (a bad order id, for example), stop the wait: relay what the reply carries, tell the user `shop:order status --order-id <id>` is the fallback view, and still never retry `shop:checkout`. A refund confirms on-chain about 20 minutes after it arrives on Base, so expect several rounds. The one way out short of `decided` is an empty `next_command`: there is nothing further to wait on, so give the user the last `user_message` and tell them `shop:order status` will show the outcome once it lands.
 5. **Never retry `shop:checkout` while waiting.** The payment is already sent, so a retry buys a second charge. The wait is the only follow-up.
 
-`updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user; `final` marks the entry that ends this order's story. **`final` is not your exit condition.** Keep running `next_command` until `status` is `decided`, even after a `final` entry arrives — a failed order's refund is still confirming when its `final` entry lands. The on-demand view of the same facts is `shop:order status`.
+`updates[]` entries are `{order_id, event_id, kind, final, user_message}`. `user_message` is the only field to put in front of the user. **Your exit condition is `status: "decided"`, not `final`.** Keep running `next_command` until the reply says `decided`; kpass ends the wait on a final entry of a kind it knows, so the two agree, and `status` is the one you read.
+
+Which entry carries `final` follows what is still owed. A failed or cancelled order is never final: `shop_order_failed` and `shop_order_cancelled` always arrive `final: false`, because the money is still coming back. A placed order is final only when nothing is owed back, so a placed order with a refund due is not final either. In both of those cases the wait stays open until the refund confirms, and that refund-confirmed entry is the final one. So a failed order's story ends on its refund, not on its failure, and stopping at the failure leaves the user never told their money came back. The on-demand view of the same facts is `shop:order status`.
 
 ---
 
@@ -731,23 +734,23 @@ kpass shop:order status --order-id <ID> --output json
   "order_status": "completed",
   "payment_status": "settled",
   "destination_tx_hash": "0xdeadbeef...",
-  "total_amount": "$18.15",
-  "charged_amount": "22290000",
-  "charged": "$22.29",
-  "estimated_total": "$17.29",
-  "actual_total": "$18.15",
-  "price_warning": "The real total $18.15 (incl. $1.00 fee) is higher than the $17.29 estimated total shown before checkout.",
+  "total_amount": "$21.49",
+  "charged_amount": "25730000",
+  "charged": "$25.73",
+  "estimated_total": "$20.73",
+  "actual_total": "$21.49",
+  "price_warning": "The real total $21.49 (incl. $1.00 fee) is higher than the $20.73 estimated total shown before checkout.",
   "failure_message": "",
   "failure_reason": "",
-  "refund_due": "$4.14",
-  "refund_due_raw": "4140000",
+  "refund_due": "$4.24",
+  "refund_due_raw": "4240000",
   "refund_unconfirmed": "$0.00",
   "refund_unconfirmed_raw": "0",
-  "refunded_confirmed": "$4.14",
-  "refunded_confirmed_raw": "4140000",
-  "refunds": [{"amount": "4140000", "tx_hash": "0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512", "block": 24318077, "state": "confirmed", "link_source": "provider_reference", "chain_id": 8453}],
+  "refunded_confirmed": "$4.24",
+  "refunded_confirmed_raw": "4240000",
+  "refunds": [{"amount": "4240000", "tx_hash": "0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f51", "block": 24318077, "state": "confirmed", "link_source": "provider_reference", "chain_id": 8453}],
   "merchant_order_ids": ["113-1234567-1234567"],
-  "refund_details": {"status": "completed", "amount": "4140000", "currency": "usdc", "chain": "base"},
+  "refund_details": {"status": "completed", "amount": "4240000", "currency": "usdc", "chain": "base"},
   "currency": "usdc",
   "chain": "base",
   "_version": "1",
@@ -761,7 +764,7 @@ kpass shop:order status --order-id <ID> --output json
 
 **Refunds and the real total.** This is the on-demand view of what the post-checkout wait relays. Give the user kpass's own text and never work a refund out yourself.
 
-- **These USD fields already carry their `$`** (`charged`, `estimated_total`, `actual_total`, `total_amount`, `refund_due`, `refund_unconfirmed`, `refunded_confirmed`). Print them as they stand; adding another `$` gives `$$18.15`. The `*_raw` companions and `charged_amount` are base-unit integers instead. This is the opposite of `estimate.*` on cart view and checkout, which are plain decimals the card adds a `$` to. There is no `max_total` here: that one lives on `estimate`.
+- **These USD fields already carry their `$`** (`charged`, `estimated_total`, `actual_total`, `total_amount`, `refund_due`, `refund_unconfirmed`, `refunded_confirmed`). Print them as they stand; adding another `$` gives `$$21.49`. The `*_raw` companions and `charged_amount` are base-unit integers instead. This is the opposite of `estimate.*` on cart view and checkout, which are plain decimals the card adds a `$` to. There is no `max_total` here: that one lives on `estimate`.
 - `charged` is what was charged up front; `actual_total` is the retailer's real total, once known. Leave the real total out of the card until it is set.
 - `price_warning` is set when the real total came out above the estimate the user approved. Tell the user both amounts exactly as it states them.
 - `failure_message` is the plain reason the order failed. Give it as written; do not translate the provider code (`max_price_exceeded`, `out_of_stock`) yourself.
@@ -796,7 +799,7 @@ Check the order ID is correct.
 Card rules, in order:
 
 - Leave out `🧾 Real total` until `actual_total` is set, and `↩️  Refund` when no refund is due or confirmed.
-- Every amount on this card comes from a field that already carries its `$`, so the template has no `$` of its own. Writing one gives `$$22.29`.
+- Every amount on this card comes from a field that already carries its `$`, so the template has no `$` of its own. Writing one gives `$$25.73`.
 - While `refund_unconfirmed` is above zero, the refund line reads `Refund due: {refund_due} (not yet confirmed)`. Only `refunded_confirmed` gets the amount-and-tx form shown above, with the **full** hash, never a truncated one, and only from a `refunds[]` entry whose `state` is `confirmed`. `refunded_confirmed` is the **total** across every confirmed entry, so print it once: with exactly one confirmed entry use the form above, and with more than one print `↩️ Refund: {refunded_confirmed} confirmed` on its own line and list each confirmed entry's full `tx_hash` beneath it, with no per-line amount. Never repeat the total against each hash, and never divide `refunds[].amount` — it is in base units.
 - When `price_warning` is set, add it under the card as written, with both amounts.
 - When `failure_message` is set, add it under the card as written.

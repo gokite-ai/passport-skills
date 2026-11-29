@@ -183,13 +183,13 @@ kpass session updates --wait --payment-id "$ORDER_ID" --output json
 
 First reply: `"status": "still_held"` with one entry whose `user_message` is "The retailer placed the order. Total paid: $17.80 (incl. $1.00 fee). $5.18 of the $22.98 paid up front is due back to your wallet; it is reported when confirmed on-chain." The real total came in under the $17.98 estimate, so no warning is appended. The agent relays the line as written and runs the reply's `next_command` again.
 
-Second reply: `"status": "decided"` with a `final` entry whose `user_message` is "Refund confirmed: $5.18 USDC is back in your wallet on base (tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512). Nothing more is due on this order."
+Second reply: `"status": "decided"` with a `final` entry whose `user_message` is "Refund confirmed: $5.18 USDC is back in your wallet on base (tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f51). Nothing more is due on this order."
 
 **Agent says (each `user_message` verbatim, nothing added):**
 ```
 The retailer placed the order. Total paid: $17.80 (incl. $1.00 fee). $5.18 of the $22.98 paid up front is due back to your wallet; it is reported when confirmed on-chain.
 
-Refund confirmed: $5.18 USDC is back in your wallet on base (tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512). Nothing more is due on this order.
+Refund confirmed: $5.18 USDC is back in your wallet on base (tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f51). Nothing more is due on this order.
 ```
 
 The refund confirmed about 20 minutes after it arrived. Until that second reply the agent relayed only what the first one said, that the money "is reported when confirmed on-chain", and never called it returned.
@@ -212,7 +212,7 @@ kpass shop:order status --order-id ord_9k4m2x --output json
   💳 Payment:    settled
   💰 Charged:    $22.98
   🧾 Real total: $17.80
-  ↩️  Refund:     $5.18 confirmed, tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512
+  ↩️  Refund:     $5.18 confirmed, tx 0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f51
   🔗 Tx Hash:    0xdeadbeef...
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
