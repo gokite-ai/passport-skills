@@ -197,13 +197,13 @@ kpass shop:cart view --output json
   },
   "estimate": {
     "items_subtotal": "12.49",
-    "estimated_tax": "1.03",
-    "estimated_shipping": "0.00",
+    "estimated_tax": "1.25",
+    "estimated_shipping": "5.99",
     "provider_fee": "1.00",
-    "estimated_total": "14.52",
-    "charged_up_front": "18.49",
-    "tax_rate_bps": 825,
-    "max_total": "17.49",
+    "estimated_total": "20.73",
+    "charged_up_front": "25.73",
+    "tax_rate_bps": 1000,
+    "max_total": "24.73",
     "ceiling_applied": false,
     "below_estimate": false,
     "note": ""
@@ -518,21 +518,21 @@ That path also leaves no backend figure to size the session from. Ask the user w
   "provider_order_id": "550e8400-e29b-41d4-a716-446655440000",
   "order_status": "pending",
   "destination_tx_hash": "0xdeadbeef...",
-  "total_amount": "$18.49",
-  "max_total": "17.49",
-  "charged_amount": "18490000",
+  "total_amount": "$25.73",
+  "max_total": "24.73",
+  "charged_amount": "25730000",
   "currency": "usdc",
   "chain": "base",
   "destination_chain": "base",
   "estimate": {
     "items_subtotal": "12.49",
-    "estimated_tax": "1.03",
-    "estimated_shipping": "0.00",
+    "estimated_tax": "1.25",
+    "estimated_shipping": "5.99",
     "provider_fee": "1.00",
-    "estimated_total": "14.52",
-    "charged_up_front": "18.49",
-    "tax_rate_bps": 825,
-    "max_total": "17.49",
+    "estimated_total": "20.73",
+    "charged_up_front": "25.73",
+    "tax_rate_bps": 1000,
+    "max_total": "24.73",
     "ceiling_applied": false,
     "below_estimate": false,
     "note": ""
@@ -692,7 +692,7 @@ Track with: kpass shop:order status --order-id {order_id} --output json
 
 Checkout returns when the payment is sent, before the retailer has decided. Until you wait, the user does not learn whether the order was placed, why it failed, or whether a refund arrived.
 
-1. **Say what happened**, using `estimate.charged_up_front` as the amount: "Order sent to the retailer; $18.49 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
+1. **Say what happened**, using `estimate.charged_up_front` as the amount: "Order sent to the retailer; $25.73 was charged up front. I'll tell you when it's placed or if it fails, and when any refund is confirmed."
 2. **Run the reply's `next_command`.** It is the wait, with the order id as the payment id. Pass the id through a single-quoted shell variable, as with every dynamic value:
    ```bash
    ORDER_ID='<order_id from the checkout reply, single-quoted, unmodified>'
@@ -731,20 +731,23 @@ kpass shop:order status --order-id <ID> --output json
   "order_status": "completed",
   "payment_status": "settled",
   "destination_tx_hash": "0xdeadbeef...",
-  "total_amount": "$15.49",
-  "max_total": "17.49",
-  "charged_amount": "18490000",
-  "charged": "18.49",
-  "actual_total": "15.49",
-  "price_warning": "The retailer's total $15.49 came out above the $14.52 estimate you approved.",
+  "total_amount": "$18.15",
+  "charged_amount": "22290000",
+  "charged": "$22.29",
+  "estimated_total": "$17.29",
+  "actual_total": "$18.15",
+  "price_warning": "The real total $18.15 (incl. $1.00 fee) is higher than the $17.29 estimated total shown before checkout.",
   "failure_message": "",
   "failure_reason": "",
-  "refund_due": "3.00",
-  "refund_unconfirmed": "0.00",
-  "refunded_confirmed": "3.00",
-  "refunds": [{"amount": "3000000", "tx_hash": "0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512", "state": "confirmed"}],
+  "refund_due": "$4.14",
+  "refund_due_raw": "4140000",
+  "refund_unconfirmed": "$0.00",
+  "refund_unconfirmed_raw": "0",
+  "refunded_confirmed": "$4.14",
+  "refunded_confirmed_raw": "4140000",
+  "refunds": [{"amount": "4140000", "tx_hash": "0x9f2c4e7a1b8d3f60c5a29e74bb10d8f3c6e5a4921d7b0fe38c21a4d6b9e07f512", "block": 24318077, "state": "confirmed", "link_source": "provider_reference", "chain_id": 8453}],
   "merchant_order_ids": ["113-1234567-1234567"],
-  "refund_details": {"status": "completed", "amount": "3000000", "currency": "usdc", "chain": "base"},
+  "refund_details": {"status": "completed", "amount": "4140000", "currency": "usdc", "chain": "base"},
   "currency": "usdc",
   "chain": "base",
   "_version": "1",
@@ -758,6 +761,7 @@ kpass shop:order status --order-id <ID> --output json
 
 **Refunds and the real total.** This is the on-demand view of what the post-checkout wait relays. Give the user kpass's own text and never work a refund out yourself.
 
+- **These USD fields already carry their `$`** (`charged`, `estimated_total`, `actual_total`, `total_amount`, `refund_due`, `refund_unconfirmed`, `refunded_confirmed`). Print them as they stand; adding another `$` gives `$$18.15`. The `*_raw` companions and `charged_amount` are base-unit integers instead. This is the opposite of `estimate.*` on cart view and checkout, which are plain decimals the card adds a `$` to. There is no `max_total` here: that one lives on `estimate`.
 - `charged` is what was charged up front; `actual_total` is the retailer's real total, once known. Leave the real total out of the card until it is set.
 - `price_warning` is set when the real total came out above the estimate the user approved. Tell the user both amounts exactly as it states them.
 - `failure_message` is the plain reason the order failed. Give it as written; do not translate the provider code (`max_price_exceeded`, `out_of_stock`) yourself.
