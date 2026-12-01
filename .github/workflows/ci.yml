@@ -60,7 +60,7 @@ jobs:
     name: Setup script behaviour
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # --help must work. It used to reference MIN_KAGENT_VERSION before the
       # block that defines it, so under `set -u` it exited on an unbound
@@ -77,4 +77,21 @@ jobs:
 
       - name: Test set-installer-base.sh
         run: bash scripts/test-set-installer-base.sh
+
+      # test-setup-drift.sh runs validate.sh inside a copy of the repo, and
+      # validate.sh needs js-yaml.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Skill setup copies refuse hostile input
+        run: bash scripts/test-skill-setup-safety.sh
+
+      - name: ksearch setup copies refuse hostile input
+        run: bash scripts/test-ksearch-setup-safety.sh
+
+      - name: A drifted skill setup copy fails validation
+        run: bash scripts/test-setup-drift.sh
+
+      - name: Installer base resolution
+        run: bash scripts/test-installer-base.sh
 
