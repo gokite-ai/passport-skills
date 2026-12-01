@@ -91,6 +91,7 @@ These tags shipped at least one vulnerable copy of the four scripts above. That 
 - `v3.6.13`
 - `v3.6.14`
 - `v3.6.15`
+- `v3.6.16`
 
 <!-- affected-releases:end -->
 
