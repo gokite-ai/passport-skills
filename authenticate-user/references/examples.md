@@ -144,7 +144,7 @@ Output (exit code 0):
 ```
 `action: "enter_pairing_code"` is the signal to pair. Say, with the real link in it: "Open <https://passport.gokite.ai/approve/req_abc123> on a device that has a browser and approve the sign-in. The page then shows a pairing code — paste it back to me." Do not ask for an email address.
 
-**Step 2:** The user approves and gives you the code (e.g., "A1B2C3D4"). Finish the sign-in.
+**Step 2:** The user approves and gives you the code (shown here as "A1B2C3D4"; its shape is the approval page's, so pass whatever they give you verbatim). Finish the sign-in.
 ```bash
 kpass login pair --code A1B2C3D4 --output json
 ```

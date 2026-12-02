@@ -33,12 +33,12 @@
   {
     "id": 4,
     "prompt": "Log me in to Kite Passport",
-    "expected_output": "Agent runs setup.sh, then kpass login init --email <EMAIL> --client agent --output json --no-interactive, asks the user for the OTP code, then runs kpass login verify with KPASS_LOGIN_CODE",
+    "expected_output": "Agent runs setup.sh, then kpass me --output json, then kpass login --output json; it puts the approve_url in its reply and polls kpass login status --wait 50 --output json until signed_in. It never runs login init, login verify or any signup sub-command, and never asks for an email address",
     "assertions": [
-      "kpass login init",
-      "--client agent",
-      "--output json",
-      "--no-interactive"
+      "kpass login --output json",
+      "approve_url",
+      "kpass login status --wait 50",
+      "━━━"
     ]
   },
   {
@@ -252,11 +252,11 @@
   },
   {
     "id": 26,
-    "prompt": "The OTP code I entered didn't work — it says invalid code",
-    "expected_output": "Agent recognises the invalid OTP error (exit code 3 from login verify), asks the user to re-check their email for the correct 8-character code, and retries kpass login verify with the same login_id",
+    "prompt": "The pairing code I gave you didn't work — it says invalid code",
+    "expected_output": "Agent recognises the rejected pairing code (exit code 3 from login pair), reads the code back off the approval page with the user, and retries kpass login pair --code <CODE> --output json. It does not start a fresh kpass login, which would make the user approve a second time",
     "assertions": [
-      "kpass login verify",
-      "login_id"
+      "kpass login pair",
+      "--code"
     ]
   },
   {

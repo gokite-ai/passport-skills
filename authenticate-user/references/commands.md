@@ -18,7 +18,7 @@ Full command reference for the `authenticate-user` skill. SKILL.md carries the t
 
 **Status values:**
 - `"success"` -- Operation completed. Proceed with whatever the user needs next.
-- `"human_action_required"` -- NOT an error. The user needs to do something (click link, provide code). Follow `hint` and `next_command`.
+- `"human_action_required"` -- NOT an error. The user needs to do something (approve a sign-in, read back a pairing code). Follow `hint` and `next_command`, unless they name `login init`, `login verify` or a `signup` sub-command: those are not this skill's flow, whatever the CLI suggests.
 - `"pending"` -- Still in progress. Run again with `--wait`, or retry after a delay.
 - `"expired"` -- The flow timed out. Restart from the beginning.
 - `"error"` -- Something went wrong. Check `error_code` for programmatic classification, `hint` for recovery instructions, and `error` for the raw backend message.
@@ -67,7 +67,7 @@ No other flags.
 
 ### No Browser on This Machine (exit code 0)
 
-Containers, SSH sessions and CI machines land here. kpass cannot open a browser, so it asks for a pairing code instead of a poll:
+Containers, SSH sessions and CI machines land here. kpass cannot open a browser, so it asks for a pairing code instead of a poll. `action` and `approve_url` are the two fields the flow keys on; the rest of the body below is the common envelope:
 
 ```json
 {
@@ -153,7 +153,7 @@ kpass login pair --code <CODE> --output json
 | Pairing code | `--code` | Yes | From the user, who reads it off the approval page | Pass it exactly as they typed it |
 | Output format | `--output json` | Yes | Always pass | Literal value `json` |
 
-You do not pass the `request_id` back. The approval lives on the backend, so this command still finishes a sign-in whose `kpass login` ran in an earlier agent turn.
+The code is the only thing you pass. The approval lives on the backend, the same place `login status` reads it from, so this command still finishes a sign-in whose `kpass login` ran in an earlier agent turn.
 
 ### Success Output (exit code 0)
 
@@ -180,7 +180,7 @@ You do not pass the `request_id` back. The approval lives on the backend, so thi
 }
 ```
 
-Ask the user to read the code off the page again and re-run this command. **Do not re-run `kpass login`** for a wrong code: the approval still stands, and a fresh request would make the user approve a second time. Only run `kpass login` again once the request has expired.
+Branch on the exit code and read `error` and `hint` for the reason; the message text is the backend's and varies. Read the code back with the user and run this command again. **Start over with `kpass login` only when the response says the request itself expired** — a fresh request sends the user to approve a second time, which a mistyped code does not warrant.
 
 ### What to Do After This Command
 

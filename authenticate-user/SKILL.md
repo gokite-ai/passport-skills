@@ -9,8 +9,9 @@ description: >-
 user-invocable: true
 allowed-tools:
   - "Bash(bash */setup.sh*)"
-  - "Bash(kpass login)"
-  - "Bash(kpass login *)"
+  - "Bash(kpass login --output json)"
+  - "Bash(kpass login status*)"
+  - "Bash(kpass login pair*)"
   - "Bash(kpass logout*)"
   - "Bash(kpass me*)"
   - "Bash(kpass allowance status*)"
@@ -22,7 +23,7 @@ Sign up a new user or log in a returning user to Kite Passport. This skill is a 
 
 > **Reference files** (read when you need exact detail):
 > - `@references/commands.md` — full command reference: every flag, validation rule, and JSON output shape for `login`, `login status`, `login pair`, `logout` and `me`, plus the exhaustive Error Handling reference and Input Validation Checklist.
-> - `@references/examples.md` — complete worked examples (browser sign-in, pairing on a machine with no browser, and a sign-in picked up after the run stopped).
+> - `@references/examples.md` — complete worked examples (browser sign-in, a sign-in picked up after the run stopped, and pairing on a machine with no browser).
 > - `../docs/login-step-counts.md` — how many emails, codes, redirects and tabs each flow costs the user. The CLI rows are what this skill has to deliver.
 
 ## Step 0: Ensure CLI is Installed — MANDATORY
@@ -137,9 +138,11 @@ kpass login pair --code <CODE> --output json
 
 Pass the code exactly as the user typed it. On success the response carries `email` and `user_id`: display the Welcome Back card and stop.
 
-If the code is rejected (exit code 3), ask the user to read it off the page again and re-run `login pair`. The approval itself still stands, so they do not approve twice. Only once the request has expired do you run `kpass login --output json` again and hand over a fresh link.
+If the code is rejected (exit code 3), read it back with the user and run `login pair` again. Start over with `kpass login --output json` only when the response says the request itself expired, so the user is not sent to approve a second time for a typo.
 
 **Do not run `kpass login init`, `kpass login verify` or any `kpass signup` command here.** Pairing is the whole of the no-browser flow.
+
+If this kpass answers `kpass login pair` with an unknown-command error, the user's CLI predates pairing. `skills.json` still pins `min_kpass_version` at the release before pairing, so Step 0 does not catch that for you. Tell the user their kpass is too old for a sign-in without a browser, and use the **`upgrade-passport`** skill to update it.
 
 ---
 
@@ -180,10 +183,10 @@ A command that needs a new spending key comes back with `error_code: "allowance_
 
 | Exit Code | Meaning | Error Message Pattern | Recovery Action |
 |-----------|---------|----------------------|-----------------|
-| 0 | Success or human action required | `status: "human_action_required"` | Follow the `next_command` field. This is NOT an error. |
+| 0 | Success or human action required | `status: "human_action_required"` | This is NOT an error. Follow `next_command`, unless it names `login init`, `login verify` or a `signup` sub-command — see the note on `hint` and `next_command` above. |
 | 1 | Network error | `network error: ...` | Check connectivity. Retry after a brief pause. |
 | 2 | Usage error | `--code is required`, `unknown option` | Fix the command syntax. Check required flags. |
-| 3 | Auth error | `invalid pairing code`, `expired`, `already consumed` | Rejected pairing code: ask the user to read it off the approval page again and re-run `login pair`. Expired or consumed request: run `kpass login --output json` again and give the user the new link. |
+| 3 | Auth error | `Not logged in`, `JWT is expired`, a rejected pairing code, an expired request | From `kpass me` or another skill, nobody is signed in: start at Step 1. From `login pair`, re-read the code with the user and run it again; if the response says the request expired, run `kpass login --output json` and give them the new link. |
 | 5 | Rate limited | `rate limit` | Wait 30 seconds, then retry. |
 | 6 | Session policy violation | N/A for authenticate-user | This exit code is not expected from authentication commands. If encountered, it indicates a session delegation issue — use **`request-session`** to create a new session. |
 | Non-zero | A new spending key needs approval | `error_code: "allowance_key_approval_pending"`, `_expired`, `_denied` | Give the user the response's `user_message` with its approve link, then re-run the same command. See the section above. Match on `error_code`, not on the number. |

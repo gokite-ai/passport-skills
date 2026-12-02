@@ -44,9 +44,11 @@ and never asks for a second code for the sign-in. A new email and a known email
 take the same path.
 
 The two no-browser rows above changed after this table was written: pairing
-(ATE-521) replaced the emailed code, so the skill now sends no email on either
-row. Their "after" email counts still describe the emailed-code flow and need
-the release recount that the table already calls for.
+(ATE-521) replaced the emailed code. The skill now sends no email on either
+row, and the code the user types is the one the approval page shows them on a
+device they open themselves. So E, C and T in both "after" columns describe a
+flow the skill no longer runs. The table already calls for a production
+recount; these two rows need it before their numbers mean anything.
 
 The two new-user rows run "to first spending approval", so their counts cover more
 than the sign-in: approving the first allowance key is a step of its own, and it is
