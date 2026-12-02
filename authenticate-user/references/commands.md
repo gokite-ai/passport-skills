@@ -1,6 +1,6 @@
 # Authenticate User — Command Reference
 
-Full command reference for the `authenticate-user` skill. SKILL.md carries the trigger logic, the sign-in order (browser first, email code second, the older-kpass flow last), the security note on passing codes via environment variables, and the mandatory display cards; this file has the command-level detail (flags, validation, full JSON output shapes, and the exhaustive error-scenario list). Worked end-to-end examples live in `examples.md`.
+Full command reference for the `authenticate-user` skill. SKILL.md carries the trigger logic, the sign-in flow (`login`, then either `login status` or `login pair`) and the mandatory display card; this file has the command-level detail (flags, validation, full JSON output shapes, and the exhaustive error-scenario list). Worked end-to-end examples live in `examples.md`.
 
 **Common envelope.** All commands return this envelope structure when `--output json` is used:
 
@@ -18,16 +18,16 @@ Full command reference for the `authenticate-user` skill. SKILL.md carries the t
 
 **Status values:**
 - `"success"` -- Operation completed. Proceed with whatever the user needs next.
-- `"human_action_required"` -- NOT an error. The user needs to do something (click link, provide code). Follow `hint` and `next_command`.
+- `"human_action_required"` -- NOT an error. The user needs to do something (approve a sign-in, read back a pairing code). Follow `hint` and `next_command`, unless they name `login init`, `login verify` or a `signup` sub-command: those are not this skill's flow, whatever the CLI suggests.
 - `"pending"` -- Still in progress. Run again with `--wait`, or retry after a delay.
 - `"expired"` -- The flow timed out. Restart from the beginning.
 - `"error"` -- Something went wrong. Check `error_code` for programmatic classification, `hint` for recovery instructions, and `error` for the raw backend message.
 
 ---
 
-## `login` -- Start the Browser Sign-In
+## `login` -- Start the Sign-In
 
-The first command of every sign-in, for a new user and a returning user alike. kpass opens the browser on this machine and registers the approval request with the backend.
+The first command of every sign-in, for a new user and a returning user alike. It registers the approval request with the backend, and opens the browser on this machine when there is one. Without a browser it asks for a pairing code instead; the two answers differ by the `action` field.
 
 ```
 kpass login --output json
@@ -39,7 +39,7 @@ kpass login --output json
 |----------|------|----------|--------|------------|
 | Output format | `--output json` | Yes | Always pass | Literal value `json` |
 
-No other flags. `--client` and `--no-interactive` belong to `login init`, not here.
+No other flags.
 
 ### Success Output (exit code 0)
 
@@ -65,28 +65,30 @@ No other flags. `--client` and `--no-interactive` belong to `login init`, not he
 - `browser_opened` -- whether kpass opened the browser itself. Put `approve_url` in your reply either way, so the user can open it when nothing opened for them.
 - `expires_at` -- when this attempt stops being approvable. After it, `login status` answers `expired`.
 
-### No Browser on This Machine (exit code 9)
+### No Browser on This Machine (exit code 0)
+
+Containers, SSH sessions and CI machines land here. kpass cannot open a browser, so it asks for a pairing code instead of a poll. `action` and `approve_url` are the two fields the flow keys on; the rest of the body below is the common envelope:
 
 ```json
 {
+  "action": "enter_pairing_code",
+  "request_id": "req_abc123",
+  "approve_url": "https://passport.gokite.ai/approve/req_abc123",
+  "browser_opened": false,
+  "expires_at": "2026-03-17T12:10:00Z",
   "_version": "1",
-  "status": "error",
-  "error": "No browser can be opened here (…).",
-  "hint": "Run 'kpass login init --email <EMAIL>' to sign in with an emailed code instead.",
-  "next_command": ""
+  "status": "human_action_required",
+  "hint": "Approve the sign-in on another device, then run 'kpass login pair --code <CODE>'.",
+  "next_command": "kpass login pair --code <CODE> --output json"
 }
 ```
 
-Containers, SSH sessions and CI machines land here. **Detect this by the exit code 9.** There is no `error_code` field on this response and `next_command` is empty, so the exit code is the only thing that tells you to switch. The parenthetical inside `error` names the reason and varies, so match the start of the string at most, never the whole of it. Switch to `login init` below. This is not a failure to report to the user.
-
-### Older kpass
-
-A kpass from before browser sign-in answers `kpass login` with the login group's help text or an unknown-command error rather than JSON. Treat that as "no browser sign-in on this install" and run the older flow in SKILL.md ("Older kpass: Login vs Signup").
+**`action: "enter_pairing_code"` is what tells you to pair.** It is not an error, and no email is involved. Give the user the `approve_url` to open on a device that has a browser, ask for the pairing code the approval page shows them, and finish with `login pair` below. Never ask for an email address here, and never run `login init` or any `signup` sub-command.
 
 ### What to Do After This Command
 
-1. Put the `approve_url` in your reply: "Approve the sign-in in your browser: {approve_url}".
-2. Run `login status` below. Do not wait for the user to tell you they approved.
+1. Put the `approve_url` in your reply. Without `action`, say "Approve the sign-in in your browser: {approve_url}"; with it, ask the user to open the link on another device and read the pairing code back.
+2. Without `action`, run `login status` below, and do not wait for the user to tell you they approved. With `action: "enter_pairing_code"`, wait for the code and run `login pair`.
 
 ---
 
@@ -128,7 +130,7 @@ The sign-in state is the `login_status` field. If a response carries no `login_s
 | `pending` | Not approved yet | Run the same command again. Repeat the `approve_url` in your reply every few rounds. |
 | `signed_in` | Done; `email` and `user_id` are in the response | Display the Welcome Back card. No email was sent and no code is needed. |
 | `expired` | Nobody approved in time | Run `kpass login --output json` again. The browser is usually signed in by then, so it is one click. |
-| `failed` | The sign-in did not complete | Run `kpass login --output json` again. If that also fails, ask the user whether to send a code by email instead of switching to `login init` yourself. |
+| `failed` | The sign-in did not complete | Run `kpass login --output json` again. If that also comes back `failed`, tell the user and stop. There is no second route to try. |
 
 ### What to Do After This Command
 
@@ -136,235 +138,22 @@ The approval lands server-side whether or not you are waiting. If your run stops
 
 ---
 
-## `signup init` -- Start Signup (Older kpass Only)
+## `login pair` -- Finish a Sign-In With the Pairing Code
 
-**Reached only from SKILL.md's "Older kpass: Login vs Signup".** A current kpass signs up new users through `login` or `login init`, so it never runs any `signup` sub-command.
-
-Sends a verification link and a sign-up code to the user's email address.
+The second half of a sign-in on a machine with no browser, reached when `kpass login` answers `action: "enter_pairing_code"`. The user approves at the `approve_url` on another device, the page shows them a pairing code, and this command exchanges that code for the JWT and saves it to local config.
 
 ```
-kpass signup init --email <EMAIL> --client agent --output json --no-interactive
+kpass login pair --code <CODE> --output json
 ```
 
 ### Arguments
 
 | Argument | Flag | Required | Source | Validation |
 |----------|------|----------|--------|------------|
-| Email address | `--email` | Yes | Ask the user | Must be a valid email address |
-| Caller surface | `--client agent` | Yes | Always pass | Literal value `agent` |
-| Output format | `--output json` | Yes | Always pass | Literal value `json` |
-| Non-interactive | `--no-interactive` | Yes | Always pass | Boolean flag, no value |
-
-### Success Output (exit code 0)
-
-```json
-{
-  "action": "check_email_for_code",
-  "signup_id": "signup_abc123",
-  "poll_interval_seconds": 3,
-  "expires_at": "2026-03-17T12:00:00Z",
-  "_version": "1",
-  "status": "human_action_required",
-  "hint": "A verification link and sign-up code were sent to user@example.com. Enter the code to complete signup.",
-  "next_command": "KPASS_SIGNUP_CODE=<CODE> kpass signup exchange --signup-id signup_abc123 --output json"
-}
-```
-
-**Key fields:**
-- `status` is `"human_action_required"` -- this is NOT an error. Exit code is 0.
-- `signup_id` -- needed for `signup exchange`. Extract it from this response.
-- `next_command` -- contains the exact `signup exchange` command (with the real signup_id filled in, but `<CODE>` as a placeholder you must get from the user).
-
-### What to Do After This Command
-
-See the **"Messaging After `signup init` (Older kpass Only) — MANDATORY"** section in `SKILL.md` for the exact, ordered wording to use — clicking the link and sharing the code are sequential steps, not alternatives ("whichever is easier"), because `signup exchange` will fail with "not verified" if the link hasn't been opened yet regardless of whether the code is correct. That wording also covers the "Create a passkey" page a brand-new signup lands on after clicking the link — mention it proactively, not as a surprise afterward.
-
-1. Tell the user to click the verification link first, then share the 8-character code.
-2. **In the background** (`run_in_background`), start `signup poll --signup-id <signup_id> --wait --output json` right away — do not wait for the user to say "verified" first. It detects the link click on its own; see `signup poll` below.
-3. **Also wait for the user to provide the 8-character code** from the "Your Kite Passport sign-up code" email — the two waits happen in parallel, not one gating the other.
-4. Run `signup exchange` with the `signup_id` from this response and the code the user provided, once both the background poll has confirmed `verified` and the code is in hand.
-
-**CRITICAL:** You MUST ask the user for the code — do NOT try to guess or fabricate it, the user reads it from their email. But do NOT make the user manually confirm the link click in words either; the background poll exists precisely so you don't have to ask.
-
----
-
-## `signup poll` -- Detect Email Verification (Older kpass Only)
-
-Polls the backend until the user clicks the verification link. **Start this immediately after `signup init`, in the background** (`run_in_background: true`), rather than waiting for the user to type something like "verified" or "done" — that keyword is not a real signal (the backend is), and requiring it just adds a manual step the poll makes unnecessary. Do not run it inline/foreground: with `--wait` it blocks server-side for up to `--timeout` (default 600s), which would stall the whole conversation for up to ten minutes if not backgrounded.
-
-```
-kpass signup poll --signup-id <signup_id> --wait --output json
-```
-
-### Arguments
-
-| Argument | Flag | Required | Source | Validation |
-|----------|------|----------|--------|------------|
-| Signup ID | `--signup-id` | Yes | From `signup init` output: `signup_id` field | String starting with `signup_` |
-| Wait mode | `--wait` | Yes (for agent use) | Always pass | Boolean flag, no value |
-| Poll interval | `--poll-interval` | No | Default: 3 seconds | Positive integer |
-| Timeout | `--timeout` | No | Default: 600 seconds | Positive integer |
+| Pairing code | `--code` | Yes | From the user, who reads it off the approval page | Pass it exactly as they typed it |
 | Output format | `--output json` | Yes | Always pass | Literal value `json` |
 
-### Success Output -- Verified (exit code 0)
-
-```json
-{
-  "signup_id": "signup_abc123",
-  "verification_status": "verified",
-  "_version": "1",
-  "status": "success",
-  "hint": "Email verified. Proceed to signup exchange.",
-  "next_command": "KPASS_SIGNUP_CODE=<CODE> kpass signup exchange --signup-id signup_abc123 --output json"
-}
-```
-
-**Important:** The `next_command` contains `<CODE>` as a placeholder. You must get the 8-character code from the user (they read it from the "Your Kite Passport sign-up code" email).
-
-### Expired Output (exit code 3)
-
-```json
-{
-  "signup_id": "signup_abc123",
-  "verification_status": "expired",
-  "_version": "1",
-  "status": "expired",
-  "hint": "Verification link expired. Restart signup.",
-  "next_command": "kpass signup init --email <EMAIL> --output json"
-}
-```
-
-If expired, tell the user the link expired and re-run `signup init` with their email.
-
-### Pending Output -- Without `--wait` (exit code 0)
-
-If you omit `--wait`, a single check is performed:
-
-```json
-{
-  "signup_id": "signup_abc123",
-  "verification_status": "pending",
-  "_version": "1",
-  "status": "pending",
-  "hint": "Not yet verified. Run with --wait to poll automatically.",
-  "next_command": ""
-}
-```
-
-### What to Do After This Command
-
-When the backgrounded poll notifies you `verification_status` is `"verified"`:
-1. Tell the user proactively — "✅ email confirmed" — rather than staying silent. Don't wait for them to ask.
-2. If the 8-character code hasn't arrived yet, say you're still waiting on it; if it already has, run `signup exchange` with the `signup_id` and that code right away.
-
----
-
-## `signup exchange` -- Complete Signup and Authenticate (Older kpass Only)
-
-Completes the signup flow: creates the user account, obtains a JWT, and saves credentials to local config. After this command succeeds, the user is fully authenticated — do NOT run `login init`.
-
-```
-KPASS_SIGNUP_CODE=<CODE> kpass signup exchange --signup-id <signup_id> --output json
-```
-
-**Security:** Pass the signup code via the `KPASS_SIGNUP_CODE` environment variable (shown above) instead of the `--code` flag. Environment variables are not visible in process listings (`ps`, `/proc/<pid>/cmdline`), while flags are. The `--code` flag still works for backward compatibility but is discouraged.
-
-### Arguments
-
-| Argument | Env Var / Flag | Required | Source | Validation |
-|----------|------|----------|--------|------------|
-| Signup ID | `--signup-id` | Yes | From `signup init` output: `signup_id` field | String starting with `signup_` |
-| Code | `KPASS_SIGNUP_CODE` env var (preferred) or `--code` flag | Yes | From the user (they read it from the "Your Kite Passport sign-up code" email) | 8-character alphanumeric string |
-| Output format | `--output json` | Yes | Always pass | Literal value `json` |
-
-### Success Output (exit code 0)
-
-```json
-{
-  "user_id": "user_789xyz",
-  "email": "user@example.com",
-  "_version": "1",
-  "status": "success",
-  "hint": "Account created and logged in as user@example.com.",
-  "next_command": ""
-}
-```
-
-### What to Do After This Command
-
-The user is now authenticated. Do NOT run `login init` — the JWT was already obtained and saved.
-
-Display the Account Created & Logged In card (SKILL.md). Fill in all placeholders from the JSON output.
-
----
-
-## `login init` -- Start the Email Code Sign-In
-
-The fallback when `kpass login` exits 9 (`browser_unavailable`), and the first command of the older-kpass flow.
-
-Sends an 8-character one-time code to the user's email address. **One email, one code, and it works for an address that has never signed up as much as for a known one** — a current kpass registers the new user on `login verify`. There is no second email and no `signup` step.
-
-```
-kpass login init --email <EMAIL> --client agent --output json --no-interactive
-```
-
-### Arguments
-
-| Argument | Flag | Required | Source | Validation |
-|----------|------|----------|--------|------------|
-| Email address | `--email` | Yes | Ask the user (or reuse from prior signup) | Must be a valid email address |
-| Caller surface | `--client agent` | Yes | Always pass | Literal value `agent` |
-| Output format | `--output json` | Yes | Always pass | Literal value `json` |
-| Non-interactive | `--no-interactive` | Yes | Always pass | Boolean flag, no value |
-
-**Note:** If `--email` is omitted, the CLI will attempt to read the email from the saved config. However, always pass `--email` explicitly for reliability.
-
-### Success Output (exit code 0)
-
-```json
-{
-  "action": "enter_otp",
-  "login_id": "login_xyz789",
-  "expires_at": "2026-03-17T12:10:00Z",
-  "_version": "1",
-  "status": "human_action_required",
-  "hint": "An 8-character code was sent to user@example.com. Ask the user to share it.",
-  "next_command": "KPASS_LOGIN_CODE=<OTP_CODE> kpass login verify --login-id login_xyz789 --output json"
-}
-```
-
-**Key fields:**
-- `status` is `"human_action_required"` -- NOT an error. Exit code is 0.
-- `login_id` -- needed for the verify command. Already filled in `next_command`.
-- `next_command` -- contains the exact `login verify` command, but `<OTP_CODE>` is a placeholder you must get from the user.
-
-### What to Do After This Command
-
-1. **Ask the user for the code.** Say: "An 8-character login code was sent to **{email}**. Please check your email and share the code with me."
-2. **Wait for the user to provide the code** in the conversation.
-3. Run `login verify` with the `login_id` from this response and the code the user provided.
-
-**CRITICAL:** Unlike signup (which uses a link and polls automatically), login requires the user to type the OTP code back to you. You MUST ask the user and wait. Do NOT try to poll or guess the code.
-
----
-
-## `login verify` -- Verify OTP and Get JWT
-
-Verifies the OTP code and saves the JWT to local config.
-
-```
-KPASS_LOGIN_CODE=<OTP_CODE> kpass login verify --login-id <login_id> --output json
-```
-
-**Security:** Pass the OTP code via the `KPASS_LOGIN_CODE` environment variable (shown above) instead of the `--code` flag. Environment variables are not visible in process listings (`ps`, `/proc/<pid>/cmdline`), while flags are. The `--code` flag still works for backward compatibility but is discouraged.
-
-### Arguments
-
-| Argument | Env Var / Flag | Required | Source | Validation |
-|----------|------|----------|--------|------------|
-| Login ID | `--login-id` | Yes | From `login init` output: `login_id` field | String starting with `login_` |
-| OTP code | `KPASS_LOGIN_CODE` env var (preferred) or `--code` flag | Yes | From the user (they read it from their email) | 8-character alphanumeric string |
-| Output format | `--output json` | Yes | Always pass | Literal value `json` |
+The code is the only thing you pass. The approval lives on the backend, the same place `login status` reads it from, so this command still finishes a sign-in whose `kpass login` ran in an earlier agent turn.
 
 ### Success Output (exit code 0)
 
@@ -379,15 +168,23 @@ KPASS_LOGIN_CODE=<OTP_CODE> kpass login verify --login-id <login_id> --output js
 }
 ```
 
+### Rejected Code (exit code 3)
+
+```json
+{
+  "_version": "1",
+  "status": "error",
+  "error": "invalid pairing code",
+  "hint": "Check the code on the approval page and try again.",
+  "next_command": ""
+}
+```
+
+Branch on the exit code and read `error` and `hint` for the reason; the message text is the backend's and varies. Read the code back with the user and run this command again. **Start over with `kpass login` only when the response says the request itself expired** — a fresh request sends the user to approve a second time, which a mistyped code does not warrant.
+
 ### What to Do After This Command
 
-The user is now authenticated. Tell the user: "You are now logged in as **{email}**."
-
-If the next step is agent registration or spending, refer to the **`request-session`** skill. If the user needs test tokens (dev/staging environments), refer to the **`wallet-send`** skill for the `faucet drop` command.
-
-If the code was wrong (exit code 3), tell the user: "That code was not valid. Please check your email again and share the correct 8-character code." Then re-run `login verify` with the corrected code. Do NOT re-run `login init` -- the same `login_id` is still valid until it expires.
-
-Display the Welcome Back card (SKILL.md). Fill in all placeholders from the JSON output.
+The user is authenticated, for a brand-new address as much as a known one. Display the Welcome Back card (SKILL.md), filling both placeholders from this response.
 
 ---
 
@@ -471,6 +268,8 @@ kpass me --output json
 }
 ```
 
+The `hint` on that response may still name `signup init` or `login init`. Ignore it and sign in with `kpass login`, per SKILL.md's note on `hint` and `next_command`.
+
 Use `me` when you need to confirm the current auth state before proceeding with other skills.
 
 ---
@@ -479,48 +278,23 @@ Use `me` when you need to confirm the current auth state before proceeding with 
 
 ### Specific Error Scenarios
 
-**Wrong OTP code (exit code 3):**
-- Do NOT re-run `login init`. The `login_id` is still valid.
-- Ask the user to double-check the code and provide it again.
-- Re-run `login verify` with the same `login_id` and the corrected code (via `KPASS_LOGIN_CODE` env var).
+**No browser on this machine (`action: "enter_pairing_code"` from `kpass login`):**
+- Expected on containers, SSH sessions and CI machines, and not an error: the exit code is 0.
+- Give the user the `approve_url` to open on a device that has a browser, then ask for the pairing code the approval page shows.
+- Finish with `kpass login pair --code <CODE> --output json`.
+- Do not ask for an email address, and do not run `login init` or any `signup` sub-command.
 
-**Verification link expired (exit code 3 from `signup poll`):**
-- Tell the user the link expired.
-- Re-run `signup init` with their email to send a new link.
+**Rejected pairing code (exit code 3 from `login pair`):**
+- Ask the user to read the code off the approval page again, then re-run `login pair`.
+- Do NOT re-run `kpass login`. The approval still stands, and a new request would make the user approve twice.
 
-**Signup exchange fails with "not verified" or "pending" (exit code 3):**
-- The user likely hasn't clicked the verification link yet.
-- Tell the user: "Please click the verification link in your email first, then share the code."
-- After the user confirms they clicked the link, retry `signup exchange` with the same `signup_id` and code (via `KPASS_SIGNUP_CODE` env var).
-
-**Signup session already consumed (exit code 3 from `signup poll` or `signup exchange`):**
-- The user already clicked the verification link and the session was consumed (e.g., by the web tab).
-- If from `signup poll`: skip polling and proceed — ask the user for the 8-character code, then run `signup exchange` with the `signup_id` and code (via `KPASS_SIGNUP_CODE` env var). The exchange endpoint accepts consumed sessions.
-- If from `signup exchange`: run `kpass me --output json` to check if the user is already authenticated. If `me` succeeds, display the welcome-back card. If `me` fails, the exchange may have failed for another reason — check the error message.
-
-**No browser on this machine (exit code 9 from `kpass login`, the `browser_unavailable` case):**
-- Expected on containers, SSH sessions and CI machines, not a failure.
-- The exit code is the signal. The body carries `status: "error"` and an `error` starting "No browser can be opened here", with no `error_code` field and an empty `next_command`.
-- Run `login init` with the user's email, then `login verify` with the code they read back. One email, one code.
-- Do not report exit 9 to the user as an error, and do not retry `kpass login`.
-
-**Browser sign-in came back `expired` or `failed` (from `login status`):**
+**The approval request expired (exit code 3 from `login pair`, or `expired` from `login status`):**
 - Run `kpass login --output json` once more and give the user the new `approve_url`.
-- The browser is usually signed in by this point, so the second attempt is one click.
-- If the second attempt also ends `failed`, switch to `login init`.
+- The browser or the dashboard is usually signed in by this point, so the second approval is one click.
 
-**Email not registered during login (exit code 4):**
-- Only an older kpass returns this; a current one registers the address instead.
-- On an older kpass, fall back to `signup init` with the same email.
-- Tell the user: "It looks like you don't have an account yet. I'll create one for you."
-
-**Signup blocked — email already registered (exit code 3 from `signup init`):**
-- This only matters when the user explicitly asked to sign up / create an account / register — not when you chose `signup init` yourself as the login-not-found fallback above.
-- Do NOT silently fall back to `login init`. The user's stated intent was a new account; defaulting to logging them into an existing one overrides that intent without asking.
-- Ask the user to choose: "An account already exists for {email}. Do you want me to log you into that account, or would you rather use a different email to create a new one?"
-- If they choose to log in: proceed with `login init` for that email.
-- If they give a different email: retry `signup init` with the new one.
-- Do not proceed with either path until the user has answered.
+**Browser sign-in came back `failed` (from `login status`):**
+- Run `kpass login --output json` once more and give the user the new `approve_url`.
+- If the second attempt also ends `failed`, tell the user and stop. There is no second route to try.
 
 ---
 
@@ -528,7 +302,6 @@ Use `me` when you need to confirm the current auth state before proceeding with 
 
 Before running any command, verify:
 
-1. **Email format:** Contains `@` and a domain. Do not pass obviously invalid strings.
-2. **OTP / signup code:** Should be exactly 8 characters (alphanumeric). If the user provides something shorter or longer, ask them to double-check.
-3. **signup_id:** Must come from a `signup init` response. Do not fabricate values.
-4. **login_id:** Must come from a `login init` response. Do not fabricate values.
+1. **Pairing code:** pass it exactly as the user gave it. Do not reformat it, do not guess it, and do not assume a length.
+2. **`approve_url`:** comes from a `kpass login` response. Never construct one yourself.
+3. **No email address is needed anywhere in this flow.** If you are about to ask for one, you are on the wrong path — re-read SKILL.md's sign-in section.
