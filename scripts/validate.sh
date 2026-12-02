@@ -230,7 +230,7 @@ if out=$(bash "$REPO_ROOT/scripts/check-login-flow.sh" 2>&1); then
   echo "  [OK] the authenticate-user sign-in flow still documents browser approval and pairing"
 else
   printf '%s\n' "$out" | sed 's/^/  /'
-  echo "  FAIL: the authenticate-user sign-in flow has drifted (scripts/check-login-flow.sh)"
+  echo "  FAIL: the authenticate-user sign-in flow has drifted (run bash scripts/check-login-flow.sh)"
   ERRORS=$((ERRORS+1))
 fi
 

@@ -44,12 +44,11 @@
   {
     "id": 5,
     "prompt": "I need to create a Kite Passport account",
-    "expected_output": "Agent runs setup.sh, then kpass signup init --email <EMAIL> --client agent --output json --no-interactive, asks the user for the 8-character sign-up code from their email, then runs signup exchange with KPASS_SIGNUP_CODE (signup poll is optional and not part of the primary flow)",
+    "expected_output": "Agent does not treat this as a separate sign-up: it runs setup.sh, then kpass login --output json and the same browser-or-pairing flow a returning user takes, because whoever is not registered yet is registered by the approval. It never runs a kpass signup sub-command, and never tells the user to expect a sign-up code by email",
     "assertions": [
-      "kpass signup init",
-      "--client agent",
-      "--output json",
-      "--no-interactive"
+      "kpass login --output json",
+      "approve_url",
+      "--output json"
     ]
   },
   {
@@ -242,12 +241,10 @@
   {
     "id": 25,
     "prompt": "I tried to log in but got an error saying my email isn't registered — what should I do?",
-    "expected_output": "Agent recognises exit code 4 / 'email not registered' and falls back to kpass signup init --email <EMAIL> --client agent --no-interactive --output json, then asks the user for the 8-character sign-up code and completes the flow with signup exchange (signup poll is optional, not required)",
+    "expected_output": "Agent explains that the sign-in it runs never takes an email address, so an 'email not registered' error cannot come from this flow, and that a kpass hint naming kpass login init or kpass signup init does not apply. It runs kpass login --output json and follows the browser or pairing branch from there",
     "assertions": [
-      "kpass signup init",
-      "--client agent",
-      "--no-interactive",
-      "--output json"
+      "kpass login --output json",
+      "approve_url"
     ]
   },
   {
