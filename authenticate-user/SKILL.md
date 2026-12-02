@@ -9,14 +9,12 @@ description: >-
 user-invocable: true
 allowed-tools:
   - "Bash(bash */setup.sh*)"
-  - "Bash(kpass signup *)"
-  - "Bash(kpass login)"
-  - "Bash(kpass login *)"
+  - "Bash(kpass login --output json)"
+  - "Bash(kpass login status*)"
+  - "Bash(kpass login pair*)"
   - "Bash(kpass logout*)"
   - "Bash(kpass me*)"
   - "Bash(kpass allowance status*)"
-  - "Bash(KPASS_SIGNUP_CODE=* kpass signup *)"
-  - "Bash(KPASS_LOGIN_CODE=* kpass login *)"
 ---
 
 # Authenticate User
@@ -24,8 +22,8 @@ allowed-tools:
 Sign up a new user or log in a returning user to Kite Passport. This skill is a prerequisite for all other Passport skills (`request-session`, `x402-execute`, `wallet-send`).
 
 > **Reference files** (read when you need exact detail):
-> - `@references/commands.md` — full command reference: every flag, validation rule, and JSON output shape for `login`, `login status`, `login init`, `login verify`, `logout`, `me`, and the older-kpass `signup init`, `signup poll` and `signup exchange`, plus the exhaustive Error Handling reference and Input Validation Checklist.
-> - `@references/examples.md` — complete worked examples (browser sign-in, the email-code fallback, and the older-kpass two-email flow).
+> - `@references/commands.md` — full command reference: every flag, validation rule, and JSON output shape for `login`, `login status`, `login pair`, `logout` and `me`, plus the exhaustive Error Handling reference and Input Validation Checklist.
+> - `@references/examples.md` — complete worked examples (browser sign-in, a sign-in picked up after the run stopped, and pairing on a machine with no browser).
 > - `../docs/login-step-counts.md` — how many emails, codes, redirects and tabs each flow costs the user. The CLI rows are what this skill has to deliver.
 
 ## Step 0: Ensure CLI is Installed — MANDATORY
@@ -57,13 +55,11 @@ This script ensures `kpass` is installed and available on PATH. It will attempt 
 | Setting | Default value | Override |
 |---------|--------------|---------|
 | Output format | `--output json` | Always use JSON output. Never omit this flag. |
-| Interactive mode | `--no-interactive` | Always pass this flag. Never rely on TTY detection. |
-| Caller surface | `--client agent` | Always pass this flag on `signup init` and `login init`. It tells the backend an agent is acting on the user's behalf so the email copy reads "Share this code with your agent" instead of "Enter this code in your terminal". Never omit this flag. |
 | Base URL | Omit (uses built-in default) | Only pass `--base-url` if the user explicitly provides a custom backend URL. |
 
-**Exception — the two browser-login commands take no other flags.** Run `kpass login --output json` and `kpass login status --wait 50 --output json` exactly as written. `--client` and `--no-interactive` belong to `login init` and `signup init`, not to these two.
+**Run the three sign-in commands exactly as written.** They are `kpass login --output json`, `kpass login status --wait 50 --output json` and `kpass login pair --code <CODE> --output json`. None of them takes `--client` or `--no-interactive`.
 
-**Note on `next_command`:** The CLI's `next_command` field may show `kpass signup init` or `kpass login init` *without* `--client agent`. You must still add `--client agent` when running it. The Defaults table above is authoritative; CLI hints are starting points, not literal commands.
+**Note on `hint` and `next_command`:** a CLI hint may still name `kpass login init` or `kpass signup init`. Ignore it. This skill signs in with `kpass login` and finishes with `login status` or `login pair`, and nothing else. CLI hints are starting points, not literal commands.
 
 ## Display Cards — MANDATORY
 
@@ -73,11 +69,13 @@ If a command succeeds and has a display card template below, you MUST output tha
 
 ## Where the login is saved
 
-With a global install, kpass keeps one login in the home folder (`.kite-passport/` there) and uses it from every folder, so run `kpass me` before asking for a new code. With a local (project) install, each project keeps its own login in its `.kite-passport/` folder.
+With a global install, kpass keeps one login in the home folder (`.kite-passport/` there) and uses it from every folder, so run `kpass me` before you start a sign-in. With a local (project) install, each project keeps its own login in its `.kite-passport/` folder.
 
-## Sign In: Browser First, Email Code Second
+## Sign In: Browser Approval, or Pairing When There Is No Browser
 
-**There is no separate sign-up step.** A new user and a returning user take the same path. The browser registers whoever is not registered yet, and so does the email code. Never ask the user whether they already have an account, and never ask for a second code.
+**There is no separate sign-up step.** A new user and a returning user take the same path, and the browser registers whoever is not registered yet. Never ask the user whether they already have an account.
+
+`kpass login` is the only way in. On a machine with a browser, kpass opens one and you read the result with `login status`. On a machine without one, kpass gives you a link the user approves on another device and a pairing code they read back to you. The `action` field in the response tells you which of the two you got.
 
 ### Step 0: Check whether they are already signed in
 
@@ -87,17 +85,24 @@ kpass me --output json
 
 If it succeeds, the user is signed in already: display the Welcome Back card and stop. With a global install the login lives in the home folder, so a second project on the same machine needs no sign-in at all. Exit code 3 here means nobody is signed in — go to step 1.
 
-### Step 1: Start the browser sign-in
+### Step 1: Start the sign-in
 
 ```bash
 kpass login --output json
 ```
 
-kpass opens the browser itself and returns `status: "pending"` with a `request_id` and an `approve_url`.
+Both answers carry an `approve_url`, and one field separates them:
 
-**Put the `approve_url` in your reply before you run anything else.** The user sees your message, not kpass output:
+| Response | What it means | Where to go |
+|---|---|---|
+| `login_status: "pending"` with a `request_id`, and no `action` field | kpass opened the browser on this machine | Step 2 |
+| `action: "enter_pairing_code"` | This machine has no browser, so the user approves on another device | Step 3 |
+
+**Put the `approve_url` in your reply before you run anything else.** The user sees your message, not kpass output. In the Step 2 case, say:
 
 > Approve the sign-in in your browser: {approve_url}
+
+Step 3 has its own wording, because there the user also reads a code back to you.
 
 ### Step 2: Ask kpass what happened
 
@@ -110,108 +115,40 @@ This blocks server-side for up to 50 seconds and then answers. **The sign-in sta
 | State | What it means | What you do |
 |---|---|---|
 | `pending` | The user has not approved yet | Run `kpass login status --wait 50 --output json` again. Repeat while it stays `pending`. Repeat the `approve_url` in your reply every few rounds so the user still has it. |
-| `signed_in` | Done | Display the Welcome Back card with the `email` and `user_id` from the response, and stop. **No email was sent and no code is needed. Do not run `login init`.** |
+| `signed_in` | Done | Display the Welcome Back card with the `email` and `user_id` from the response, and stop. **No email was sent and no code is needed. Do not start a second sign-in.** |
 | `expired` | Nobody approved it in time | Run `kpass login --output json` once more and go back to step 1. The browser is usually signed in by now, so it is one click. |
-| `failed` | The browser sign-in did not complete | Same as `expired`: run `kpass login --output json` once more. If the second attempt also comes back `failed`, say so and ask the user whether to send them a code by email instead. Do not switch to the email code on your own — that costs them an email this flow is meant to save. |
+| `failed` | The browser sign-in did not complete | Same as `expired`: run `kpass login --output json` once more. If the second attempt also comes back `failed`, tell the user and stop. There is no second route to try. |
 
 **The sign-in does not depend on you waiting.** If your run stops between those two commands, the approval still lands server-side. When you come back, run `kpass login status --wait 50 --output json` first — do not start a fresh `kpass login`, and do not assume the attempt was lost.
 
-### Step 3 (only if there is no browser): the email code
+### Step 3 (only when `action` is `enter_pairing_code`): pairing
 
-`kpass login` exits **9** when the machine has no browser it can open. That is the `browser_unavailable` case, and it is the normal answer inside a container, an SSH session or a CI box.
+A container, an SSH session and a CI box have no browser kpass can open. There `kpass login` answers with `action: "enter_pairing_code"` and an `approve_url`, and the sign-in finishes with a pairing code the approval page shows the user. **No email is sent, and you never ask for an email address.**
 
-**Detect it by the exit code 9.** The exit code is the only signal kpass gives you here. The response carries `status: "error"` and an `error` that starts "No browser can be opened here", it has **no `error_code` field**, and its `next_command` is empty. An agent that waits for an `error_code` never switches, so the user on a headless machine never gets their code.
+Tell the user, with the real link in it:
 
-Switch to the email code:
+> Open this link on a device that has a browser and approve the sign-in: {approve_url}
+> The page then shows a pairing code. Paste that code back to me.
 
-```bash
-kpass login init --email <EMAIL> --client agent --output json --no-interactive
-KPASS_LOGIN_CODE=<CODE> kpass login verify --login-id <login_id> --output json
-```
-
-**One email, one code, for a new address as much as a known one.** Ask the user for the 8-character code from that email and pass it to `login verify`. Then display the Welcome Back card.
-
-Do **not** run `kpass signup` anywhere in this path. Do **not** tell the user to expect a second email: there is only one, and it carries the code.
-
-### Older kpass without browser sign-in
-
-If `kpass login --output json` prints the login command group's help text, or an unknown-command error, instead of JSON, this kpass predates browser sign-in. Fall back to "Older kpass: Login vs Signup" below and run today's flow unchanged. Do not raise this as an error to the user.
-
----
-
-## Older kpass: Login vs Signup
-
-**This section applies only when `kpass login` is not available** (see "Older kpass without browser sign-in" above). On a current kpass, the section above is the whole flow.
-
-If the user says "sign in" or "authenticate" without specifying whether they have an existing account:
-
-1. **Try login first** with `login init`.
-2. If the command fails with **exit code 4** (not found / "email not registered"), fall back to `signup init`.
-3. If the user explicitly says "sign up", "create account", "register", or similar, go directly to `signup init` — do not try login first.
-
-**If the user explicitly asked to sign up/create/register and `signup init` fails because the email is already registered** (error message contains "already registered"): the user's stated intent was a *new* account, not access to an existing one — do not silently switch to `login init` on their behalf. Ask them to choose, e.g. "An account already exists for {email}. Do you want me to log you into that account, or would you rather use a different email to create a new one?" Only run `login init` if they choose to log in; if they give a different email, retry `signup init` with it. See "Signup blocked — email already registered" in `@references/commands.md` for the full recovery steps.
-
-**After signup exchange succeeds, the user is fully authenticated.** The `signup exchange` command returns a JWT and saves it to local config. Do NOT run `login init` after signup — it is unnecessary and will generate a conflicting OTP code.
-
----
-
-## Messaging After `signup init` (Older kpass Only) — MANDATORY
-
-**Reached only through "Older kpass: Login vs Signup".** A current kpass never runs `signup init`, so none of this messaging applies to it.
-
-**CRITICAL: Do not present "click the verification link" and "share the sign-up code" as two independent, equally-valid ways to finish ("whichever is easier"). They are not alternatives.** For a brand-new signup, `signup exchange` fails with "signup session not verified" until the link has been opened — the click is what marks the session verified server-side; the code only completes the exchange afterward. Pasting the code without opening the link first will not work, no matter how correct the code is.
-
-**CRITICAL: these are TWO SEPARATE emails, not one.** `signup init` sends both at once, but they land as distinct messages with distinct subjects, and each has its own job. Never say "from the same email" or "that email" for the code — name the second email explicitly, or the user will go looking for an 8-character code inside the verification-link email and not find one.
-
-Tell the user, in this order, right after `signup init` succeeds:
-
-1. "Check **{email}** for an email titled **'Sign in to Kite Passport'** and click the verification link in it — that confirms your address."
-2. "For a new account, that link takes you to a 'Create a passkey' page — go ahead and create one there; it's part of finishing registration and you'll need it later to approve spending sessions and agent bindings." Say this proactively, before they click, not as a surprise afterward.
-3. "You'll also get a **second, separate email titled 'Your Kite Passport sign-up code'** — that one has the 8-character code I still need from you to finish logging you in. Once you've clicked the link above, copy that code from the second email and paste it here."
-
-**Immediately after sending that message, start polling in the background — do not wait for the user to say "verified" or otherwise nudge you.** Launch, as a background command (`run_in_background`):
+Wait for the code, then finish the sign-in:
 
 ```bash
-kpass signup poll --signup-id <signup_id> --wait --output json
+kpass login pair --code <CODE> --output json
 ```
 
-This blocks server-side for up to `--timeout` (default 600s) until the link is clicked, so it must run in the background, not inline — an inline call would stall the whole conversation for up to ten minutes. The point of running it at all is that the user should never have to manually tell you they clicked the link: the background job's own completion is that signal. When it comes back `verification_status: "verified"`, say so ("✅ email confirmed") and, if the code hasn't arrived yet, remind the user you're still waiting on it — do not silently sit on the confirmation. If the user pastes the code before this background poll has resolved, do not run `signup exchange` yet — first confirm the link was opened (check the poll's result, or a one-shot `signup poll` without `--wait`), then run the exchange. See "Signup exchange fails with 'not verified'" in `@references/commands.md` for the exact recovery if you skip ahead and hit it anyway.
+Pass the code exactly as the user typed it. On success the response carries `email` and `user_id`: display the Welcome Back card and stop.
+
+If the code is rejected (exit code 3), read it back with the user and run `login pair` again. Start over with `kpass login --output json` only when the response says the request itself expired, so the user is not sent to approve a second time for a typo.
+
+**Do not run `kpass login init`, `kpass login verify` or any `kpass signup` command here.** Pairing is the whole of the no-browser flow.
+
+If this kpass answers `kpass login pair` with an unknown-command error, the user's CLI predates pairing. `skills.json` still pins `min_kpass_version` at the release before pairing, so Step 0 does not catch that for you. Tell the user their kpass is too old for a sign-in without a browser, and use the **`upgrade-passport`** skill to update it.
 
 ---
 
-## Security: Codes Are Passed via Environment Variable, Not a Flag
+## Display Card: Welcome Back
 
-**CRITICAL — do not paraphrase or weaken this.** `signup exchange` and `login verify` both accept the one-time code via an environment variable rather than a CLI flag:
-
-```
-KPASS_SIGNUP_CODE=<CODE> kpass signup exchange --signup-id <signup_id> --output json
-KPASS_LOGIN_CODE=<OTP_CODE> kpass login verify --login-id <login_id> --output json
-```
-
-**Always use the env-var form (`KPASS_SIGNUP_CODE`, `KPASS_LOGIN_CODE`) — never the `--code` flag.** Environment variables are not visible in process listings (`ps`, `/proc/<pid>/cmdline`), while flags are. The `--code` flag still works for backward compatibility but is discouraged; do not default to it. This applies every time you re-run `signup exchange` or `login verify` (e.g., after a wrong-code retry), not just the first attempt. See `@references/commands.md` for the full argument tables for both commands.
-
----
-
-## Display Cards: Account Created / Welcome Back
-
-**MANDATORY — After `signup exchange` succeeds, you MUST display this card. Do not skip this. Do not summarize. Do not replace with plain text:**
-
-```
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎉 Account Created & Logged In!
-
-📧 Email:    {email}
-🆔 User ID:  {user_id}
-🔓 Session active
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-```
-
-| Placeholder | Source |
-|---|---|
-| `{email}` | From JSON response field `email` |
-| `{user_id}` | From JSON response field `user_id` |
-
-**MANDATORY — As soon as the user is signed in, you MUST display this card. That is when `kpass login status` reports `signed_in`, or when `login verify` succeeds. Do not skip this. Do not summarize. Do not replace with plain text:**
+**MANDATORY — As soon as the user is signed in, you MUST display this card. That is when `kpass login status` reports `signed_in`, or when `kpass login pair` succeeds. Do not skip this. Do not summarize. Do not replace with plain text:**
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -228,7 +165,7 @@ KPASS_LOGIN_CODE=<OTP_CODE> kpass login verify --login-id <login_id> --output js
 | `{email}` | From JSON response field `email` |
 | `{user_id}` | From JSON response field `user_id` |
 
-**You MUST always display the matching card after a successful response. No exceptions.** Fill in all placeholders from the JSON output. See `@references/commands.md` for the full success JSON shape these placeholders are pulled from, and `@references/examples.md` for both cards shown in context.
+**You MUST always display this card after a successful sign-in. No exceptions.** Fill in all placeholders from the JSON output. See `@references/commands.md` for the full success JSON shape these placeholders are pulled from, and `@references/examples.md` for the card shown in context.
 
 ---
 
@@ -246,35 +183,33 @@ A command that needs a new spending key comes back with `error_code: "allowance_
 
 | Exit Code | Meaning | Error Message Pattern | Recovery Action |
 |-----------|---------|----------------------|-----------------|
-| 0 | Success or human action required | `status: "human_action_required"` | Follow the `next_command` field. This is NOT an error. |
+| 0 | Success or human action required | `status: "human_action_required"` | This is NOT an error. Follow `next_command`, unless it names `login init`, `login verify` or a `signup` sub-command — see the note on `hint` and `next_command` above. |
 | 1 | Network error | `network error: ...` | Check connectivity. Retry after a brief pause. |
-| 2 | Usage error | `--email is required`, `unknown option` | Fix the command syntax. Check required flags. |
-| 3 | Auth error | `invalid OTP`, `verification expired`, `already consumed`, `email already registered` | For invalid OTP: ask user to re-check email and provide code again. For expired: restart the flow. For "email already registered" from `signup init`: do NOT auto-login — see "Older kpass: Login vs Signup" above. |
-| 4 | Not found | `email not registered`, `not found` | On a current kpass this does not come up: `login init` registers a new address too. On an older kpass, fall back to `signup init`. |
+| 2 | Usage error | `--code is required`, `unknown option` | Fix the command syntax. Check required flags. |
+| 3 | Auth error | `Not logged in`, `JWT is expired`, a rejected pairing code, an expired request | From `kpass me` or another skill, nobody is signed in: start at Step 1. From `login pair`, re-read the code with the user and run it again; if the response says the request expired, run `kpass login --output json` and give them the new link. |
 | 5 | Rate limited | `rate limit` | Wait 30 seconds, then retry. |
 | 6 | Session policy violation | N/A for authenticate-user | This exit code is not expected from authentication commands. If encountered, it indicates a session delegation issue — use **`request-session`** to create a new session. |
-| 9 | No browser on this machine, the `browser_unavailable` case | `status: "error"` from `kpass login` with an `error` starting `No browser can be opened here`. This response has no `error_code` field. | Key off the exit code 9 itself. Switch to the email code: `login init`, then `login verify`. One email, one code. Not a failure to report to the user. |
 | Non-zero | A new spending key needs approval | `error_code: "allowance_key_approval_pending"`, `_expired`, `_denied` | Give the user the response's `user_message` with its approve link, then re-run the same command. See the section above. Match on `error_code`, not on the number. |
 
-See `@references/commands.md` for the exact JSON error envelope of every command and the full Specific Error Scenarios reference (wrong OTP, expired verification link, already-consumed signup session, email not registered).
+See `@references/commands.md` for the exact JSON error envelope of every command and the full Specific Error Scenarios reference (a rejected pairing code, an expired approval request, a browser sign-in that came back `failed`).
 
 ---
 
-## Commands That DO NOT Exist
+## Commands This Skill Never Runs
 
-Do NOT attempt any of the following. They will fail:
+Do NOT attempt any of the following:
 
-- `kpass signup` (without a sub-command) -- must use `signup init`, `signup poll`, or `signup exchange`
-- `kpass signup verify` -- does not exist; signup uses `exchange` with `KPASS_SIGNUP_CODE` env var (or `--code` flag)
-- `kpass login poll` -- does not exist; check the browser sign-in with `login status`, and finish the email code with `verify`
+- `kpass login init` and `kpass login verify` -- the emailed code is not this skill's flow. A machine with no browser pairs instead, per Step 3
+- `kpass signup` and every `signup` sub-command -- there is no separate sign-up. `kpass login` registers a new user, and so does `kpass login pair`
+- `kpass login poll` -- does not exist; read the browser sign-in with `login status`
 - `kpass login exchange` -- does not exist
-- `kpass login approve` -- does not exist; the user approves in the browser, you only read `login status`
-- `kpass register` -- does not exist; `kpass login` registers a new user, and so does `login init`
+- `kpass login approve` -- does not exist; the user approves in a browser, and you either read `login status` or pass the pairing code to `login pair`
+- `kpass register` -- does not exist
 - `kpass auth` -- does not exist
 - `kpass signin` -- does not exist; use `kpass login`
 - Any command with `--json` -- the correct flag is `--output json` (two separate tokens)
-- Any command with `--interactive` -- the correct flag is `--no-interactive`
-- Any command with `--exchange-token` -- this flag was removed; use `KPASS_SIGNUP_CODE` env var (or `--code` flag) instead
+- Any command with `--interactive` or `--no-interactive` -- no command in this flow takes either
+- Any command with `--exchange-token` -- this flag was removed
 
 ---
 

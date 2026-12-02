@@ -34,13 +34,21 @@ dashboard's, and are here so one table covers both surfaces.
 | Row | What the skill runs |
 | -- | -- |
 | New user, CLI, browser on the machine | `kpass login`, then `kpass login status` until it says `signed_in`. The dashboard does the sign-up in the browser, and the first spending key is approved from the `user_message` link. |
-| New user, CLI, no browser on the machine | `kpass login` exits `browser_unavailable`, so the skill runs `login init` then `login verify`. One email and one code for the sign-in. |
+| New user, CLI, no browser on the machine | `kpass login` answers `action: enter_pairing_code`, so the skill hands the user the `approve_url` for a device that has a browser and finishes with `kpass login pair` once they read the pairing code back. No email. |
 | Returning, CLI, dashboard signed in | `kpass login`, then `kpass login status`. No email, no code. |
 | Returning, CLI, dashboard not signed in | The same two commands. The dashboard asks for the email and code itself, and that sign-in leaves it signed in for next time. |
-| Returning, CLI, no browser on the machine | `login init` then `login verify`. One email, one code, no browser. |
+| Returning, CLI, no browser on the machine | `kpass login`, then `kpass login pair` with the code from the approval page. One code, no email. |
 
-The skill never runs `kpass signup`, and never asks for a second code for the
-sign-in. A new email and a known email take the same path.
+The skill never runs `kpass signup`, `kpass login init` or `kpass login verify`,
+and never asks for a second code for the sign-in. A new email and a known email
+take the same path.
+
+The two no-browser rows above changed after this table was written: pairing
+(ATE-521) replaced the emailed code. The skill now sends no email on either
+row, and the code the user types is the one the approval page shows them on a
+device they open themselves. So E, C and T in both "after" columns describe a
+flow the skill no longer runs. The table already calls for a production
+recount; these two rows need it before their numbers mean anything.
 
 The two new-user rows run "to first spending approval", so their counts cover more
 than the sign-in: approving the first allowance key is a step of its own, and it is

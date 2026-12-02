@@ -12,6 +12,8 @@
 #   8. Every skill-bundled setup.sh is byte-identical to scripts/setup.sh
 #   9. Every skill-bundled setup-ksearch.sh is byte-identical to scripts/setup-ksearch.sh
 #  10. Every version_at_least copy passes the shared case table
+#  11. The authenticate-user sign-in flow still documents browser approval and
+#      pairing, and never an emailed code
 #
 # Usage: bash scripts/validate.sh
 # Exit codes:
@@ -219,6 +221,18 @@ while IFS= read -r script; do
     ERRORS=$((ERRORS + 1))
   fi
 done < <(find "$REPO_ROOT" -maxdepth 3 -name "setup-ksearch.sh" -path "*/scripts/*" -not -path "*/node_modules/*")
+
+# ---- Check 11: the authenticate-user sign-in flow ----
+# The sign-in flow is prose, so nothing above would notice it going back to an
+# emailed code or re-opening `login init` through an allowed-tools wildcard.
+echo ""
+if out=$(bash "$REPO_ROOT/scripts/check-login-flow.sh" 2>&1); then
+  echo "  [OK] the authenticate-user sign-in flow still documents browser approval and pairing"
+else
+  printf '%s\n' "$out" | sed 's/^/  /'
+  echo "  FAIL: the authenticate-user sign-in flow has drifted (run bash scripts/check-login-flow.sh)"
+  ERRORS=$((ERRORS+1))
+fi
 
 # ---- Summary ----
 echo ""
